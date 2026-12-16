@@ -1,46 +1,59 @@
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 VIKINGYFY
-
-# 定时自动编译：北京时间每月双数日 05:00，Auto-Clean 清理成功后构建三套方案
-name: MTK-AUTO
-
+name: H5000M-BUILD
 on:
-  # 仅定时清理成功后自动触发；手动清理/预览不会重复编译。
-  workflow_run:
-    workflows: ["Auto-Clean"]
-    types:
-      - completed
-  # 也可手动触发
+  schedule:
+    - cron: '0 5 1-31/2 * *'
+      timezone: Asia/Shanghai
+    - cron: '0 5 2-30/2 * *'
+      timezone: Asia/Shanghai
   workflow_dispatch:
     inputs:
+      DRIVER:
+        description: '无线驱动（mt76 开源，mt_wifi7 厂商 SDK）'
+        type: choice
+        required: true
+        default: mt76
+        options: [mt76, mt_wifi7, all]
+      CONFIG:
+        description: '模组方案'
+        type: choice
+        required: true
+        default: all
+        options: [all, qmodem-next, modem-pro, mt5700]
       PACKAGE:
-        description: '手动追加插件包（多行请用换行隔开）'
-        required: false
+        description: '可选的附加包配置，每行一项'
         type: string
       TEST:
-        description: '只验证三套配置与插件，不编译或发布固件'
-        required: false
+        description: '仅验证插件和配置，不编译或发布'
         type: boolean
         default: false
 
-permissions: write-all
+permissions:
+  contents: write
+  actions: read
 
 jobs:
-  config:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success')
-    name: ${{ matrix.CONFIG }}
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          DRIVER: ${{ inputs.DRIVER }}
+          CONFIG: ${{ inputs.CONFIG }}
+        run: python3 .github/scripts/plan.py
+
+  build:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        CONFIG:
-          - H5000M-qmodem-next
-          - H5000M-modem-pro
-          - H5000M-mt5700
-
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/WRT-CORE.yml
     with:
-      WRT_CONFIG: ${{ matrix.CONFIG }}
+      WRT_DRIVER: ${{ matrix.driver }}
+      WRT_CONFIG: H5000M-${{ matrix.variant }}
       WRT_PACKAGE: ${{ inputs.PACKAGE }}
       WRT_TEST: ${{ toJSON(inputs.TEST || false) }}

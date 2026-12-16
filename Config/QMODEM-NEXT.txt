@@ -3,11 +3,6 @@ CONFIG_PACKAGE_luci-app-qmodem=n
 CONFIG_PACKAGE_luci-app-qmodem-next=y
 CONFIG_PACKAGE_luci-i18n-qmodem-zh-cn=n
 CONFIG_PACKAGE_sms-forwarder-next=y
-# input-support 是 ImmortalWrt hardware-support 的特性门控包。
-# 2026-10 曾因未启用它导致 QModem 依赖链被静默隐藏（当时 USB serial/acm
-# 依赖该门控）。当前 master 中依赖已收窄到 input-evdev/joydev/usb-hid，
-# 但保留显式启用作为上游回退时的保护，不要删除。
-CONFIG_PACKAGE_input-support=y
 # QMI 驱动 choice 符号挂在 qmodem 主包上（旧名 luci-app-qmodem_INCLUDE_* 无效，会被
 # defconfig 静默丢弃、choice 落到上游默认 vendor）。显式选通用 QMI，与 GENERAL.txt 中
 # 启用的 kmod-usb-net-qmi-wwan 保持一致，厂商 qmi_wwan_q/f/s 驱动不进固件。

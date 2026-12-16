@@ -7,6 +7,9 @@ name: WRT-CORE
 on:
   workflow_call:
     inputs:
+      WRT_DRIVER:
+        required: true
+        type: string
       WRT_CONFIG:
         required: true
         type: string
@@ -46,15 +49,16 @@ env:
   WRT_WORD: ${{inputs.WRT_WORD}}
   WRT_IP: ${{inputs.WRT_IP}}
   WRT_PW: ${{inputs.WRT_PW}}
-  WRT_REPO: https://github.com/immortalwrt/immortalwrt.git
-  WRT_BRANCH: master
-  WRT_SOURCE: immortalwrt/immortalwrt
+  WRT_DRIVER: ${{inputs.WRT_DRIVER}}
   WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
   WRT_TEST: ${{inputs.WRT_TEST}}
 
 jobs:
   core:
-    name: mt76
+    name: ${{ inputs.WRT_DRIVER }} / ${{ inputs.WRT_CONFIG }}
+    concurrency:
+      group: h5000m-${{ inputs.WRT_DRIVER }}-${{ inputs.WRT_CONFIG }}
+      cancel-in-progress: false
     # 统一使用 Ubuntu 26.04（ubuntu-latest 自 2026-10-19 起滚动迁移到 26.04，
     # 显式写 ubuntu-26.04 可避免迁移期内落到 24.04 造成行为不一致）。
     # 上游 init_build_environment.sh 只识别到 noble，已在初始化步骤注入兼容补丁，
@@ -192,6 +196,10 @@ jobs:
         run: |
           . "$GITHUB_WORKSPACE/Scripts/H5000M-Profiles.sh"
           h5000m_profile "$WRT_CONFIG"
+          h5000m_driver "$WRT_DRIVER"
+          for VAR in WRT_REPO WRT_SOURCE WRT_BRANCH WRT_KERNEL; do
+            echo "$VAR=${!VAR}" >> "$GITHUB_ENV"
+          done
           for VAR in WRT_VARIANT WRT_VARIANT_CONFIG H5000M_FANCONTROL_REPO H5000M_RUST_FAN; do
             echo "$VAR=${!VAR}" >> "$GITHUB_ENV"
           done
@@ -210,11 +218,9 @@ jobs:
             exit 1
           fi
 
-          # 一次 date 同时取出「标签时间戳」与「8 位编译日期」，避免两次调用
-          # 恰好跨过零点，导致 Release 标签与产物文件名里的日期对不上。
-          WRT_NOW="$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S:%Y%m%d")"
-          echo "WRT_DATE=${WRT_NOW%%:*}" >> $GITHUB_ENV
-          echo "WRT_DATE_SHORT=${WRT_NOW##*:}" >> $GITHUB_ENV
+          WRT_DATE="$(TZ=Asia/Shanghai date +'%y.%m.%d-%H.%M.%S')"
+          echo "WRT_DATE=$WRT_DATE" >> "$GITHUB_ENV"
+          echo "WRT_PREFIX=H5000M-$WRT_DRIVER-$WRT_VARIANT-20${WRT_DATE//./}" >> "$GITHUB_ENV"
           echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}" >> $GITHUB_ENV
           echo "WRT_INFO=${WRT_SOURCE%%/*}" >> $GITHUB_ENV
           echo "WRT_CONFIG_FILE=$CONFIG_FILE" >> $GITHUB_ENV
@@ -247,12 +253,17 @@ jobs:
 
           git clone --depth=1 --single-branch --branch "$WRT_BRANCH" "$WRT_REPO" ./wrt/
 
-          cd ./wrt/ && echo "WRT_HASH=$(git log -1 --pretty=format:'%h')" >> $GITHUB_ENV
+          cd ./wrt/
+          echo "WRT_HASH=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
-          test -s package/kernel/mt76/Makefile
-          # 分支跟随上游更新，内核主次版本变化时需先复核驱动适配。
-          grep -Fxq 'KERNEL_PATCHVER:=6.18' target/linux/mediatek/Makefile || {
-            echo "::error::H5000M mt76 仅支持 Linux 6.18.x"
+          if [ "$WRT_DRIVER" = mt_wifi7 ]; then
+            test -s package/mtk/drivers/mt_wifi7/Makefile
+            test -s defconfig/low-mem-512m/mt7987-mt7992-be7200.config
+          else
+            test -s package/kernel/mt76/Makefile
+          fi
+          grep -Fxq "KERNEL_PATCHVER:=$WRT_KERNEL" target/linux/mediatek/Makefile || {
+            echo "::error::当前驱动仅支持 Linux $WRT_KERNEL.x"
             exit 1
           }
 
@@ -427,8 +438,10 @@ jobs:
           cd ./wrt/
 
           VARIANT_FILE="$GITHUB_WORKSPACE/Config/$WRT_VARIANT_CONFIG"
-          # 清除 feeds 扫描时生成的其他设备默认项，Modem Pro 的 Rust 开关由方案文件恢复。
-          cat "$WRT_CONFIG_FILE" "$GITHUB_WORKSPACE/Config/GENERAL.txt" > .config
+          # Modem Pro 的早期种子会触发 feeds 自动补全默认机型。
+          # 最终请求只取仓库配置；保留早期扫描所需的宿主 Rust 环境变量。
+          cat "$WRT_CONFIG_FILE" "$GITHUB_WORKSPACE/Config/GENERAL.txt" \
+            "$GITHUB_WORKSPACE/Config/$WRT_DRIVER.txt" > .config
           if [ "$WRT_VARIANT" = mt5700 ]; then
             cat "$GITHUB_WORKSPACE/Config/MODEM-STANDALONE.txt" >> .config
           fi
@@ -455,11 +468,28 @@ jobs:
         # 任何一项失败都会以 ::error:: 注解并阻断构建，而不是带着缺包的固件继续。
         run: |
           cd ./wrt/
+          if [ "$WRT_DRIVER" = mt_wifi7 ]; then
+            sudo apt-get install -y bsdextrautils
+            python3 -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p 'test_wifi_eeprom.py' -v
+          fi
           python3 "$GITHUB_WORKSPACE/Scripts/check_defconfig.py" \
+            --driver "$WRT_DRIVER" \
             --config .config \
             --requested .config.requested \
             --variant "$WRT_VARIANT" \
             --name "$WRT_CONFIG"
+
+      - name: Upload Verified Config
+        if: env.WRT_TEST == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: config-${{ env.WRT_DRIVER }}-${{ env.WRT_CONFIG }}-${{ github.run_attempt }}
+          path: |
+            ./wrt/.config
+            ./wrt/.config.requested
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify Wireless Defaults
         working-directory: ./wrt
@@ -665,6 +695,12 @@ jobs:
 
           exit "$RC"
 
+      - name: Verify H5000M SDK Boot Image
+        if: env.WRT_TEST != 'true' && env.WRT_DRIVER == 'mt_wifi7'
+        run: |
+          sudo apt-get install -y u-boot-tools
+          python3 "$GITHUB_WORKSPACE/Scripts/verify_sdk_image.py" --images "$GITHUB_WORKSPACE/wrt/bin/targets"
+
       - name: Machine Information
         run: |
           cd ./wrt/
@@ -681,20 +717,7 @@ jobs:
         run: |
           cd ./wrt/ && mkdir ./upload/
 
-          # 产物统一命名：<机型>-<模组插件>-<编译日期>[-<镜像类型>].<扩展名>
-          # WRT_CONFIG 本身即 "<机型>-<模组插件>"（如 H5000M-qmodem-next），
-          # 只靠文件名即可区分 qmodem-next / modem-pro / mt5700，
-          # 镜像类型后缀区分 sysupgrade 与 factory。
-          # 源码与时间戳等冗余信息保留在 Release 标签与描述里，不再塞进文件名。
-          #
-          # 只发布「可直接刷写的完整固件」，其余一律不进 upload：
-          #   白名单 slug：sysupgrade / factory
-          #   过滤：manifest、config.txt、kernel.bin、rootfs.*、targz-rootfs.*，
-          #         以及 mt798x-ram-*-bl2 等不含 WRT_TARGET 的 DDR 引导辅助小 bin
-          # 旧逻辑是「先全部搬进 upload，再按 <2MB 删小 bin」的黑名单：≥2MB 的
-          # 辅助 bin 会漏网，<2MB 的合法固件又会被误删，兜底搬运还会把元数据
-          # 无差别带进 Release。现在改为按镜像类型精确挑选，从源头杜绝杂项。
-
+          # 文件名包含无线驱动、模组方案和与标签一致的北京时间。
           if [[ $WRT_TEST != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
             echo "WRT_LIST=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^luci-(app|theme)[^ ]*' {} \; | tr '\n' ' ')" >> $GITHUB_ENV
@@ -702,8 +725,10 @@ jobs:
             find ./bin/targets/ -iregex ".*\(buildinfo\|json\|sha256sums\|packages\)$" -exec rm -rf {} +
 
             for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_TARGET*") ; do
-              EXT=$(basename "$FILE" | cut -d '.' -f 2-)
-              NAME=$(basename "$FILE" | cut -d '.' -f 1 | grep -io "\($WRT_TARGET\).*")
+              # 25.12 等版本号含点；只按最后一个点拆分扩展名。
+              FIRMWARE_BASENAME=$(basename "$FILE")
+              EXT=${FIRMWARE_BASENAME##*.}
+              NAME=$(printf '%s' "${FIRMWARE_BASENAME%.*}" | grep -io "\($WRT_TARGET\).*")
 
               # 剥掉平台 / 设备 / squashfs 前缀，只留能区分镜像格式的短标识：
               #   mediatek-filogic-hiveton_h5000m-squashfs-sysupgrade -> sysupgrade
@@ -718,7 +743,7 @@ jobs:
               # clean 回收，不进 upload。
               case "$IMG_SLUG" in
                 sysupgrade|factory)
-                  NEW_FILE="$WRT_CONFIG-$WRT_DATE_SHORT-$IMG_SLUG.$EXT"
+                  NEW_FILE="$WRT_PREFIX-$IMG_SLUG.$EXT"
                   mv -f "$FILE" ./upload/"$NEW_FILE"
                   echo "[keep]   $(basename "$FILE") -> $NEW_FILE" ;;
                 *)
@@ -728,6 +753,7 @@ jobs:
 
             # 发布前自检：upload 必须非空，且每个文件都命中固件文件名白名单。
             # 上游产物结构变化时宁可构建失败，也不要发空 Release 或混进杂项。
+            test -s "./upload/$WRT_PREFIX-sysupgrade.bin"
             UPLOAD_COUNT=$(find ./upload/ -maxdepth 1 -type f | wc -l)
             if [ "$UPLOAD_COUNT" -eq 0 ]; then
               echo "::error::upload 为空，未产出任何完整固件，拒绝发布"
@@ -779,6 +805,8 @@ jobs:
             模组插件版本：${{env.H5000M_MODEM_VERSION}}
             风扇插件：${{env.H5000M_FANCONTROL_VERSION}}
 
+            无线驱动：${{env.WRT_DRIVER}}（MT7992）
+
             OTA 目录：https://github.com/Starktomy/H5000M-OTA
             OTA 客户端：${{env.ONLINE_UPGRADE_HASH}}
             配置保留：仅同驱动＋同模组方案可选保留，跨驱动或方案必须清空
@@ -807,7 +835,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 "$GITHUB_WORKSPACE/.github/scripts/release-retention.py" \
-            --repo "$GITHUB_REPOSITORY" --config "$WRT_CONFIG" --apply
+            --repo "$GITHUB_REPOSITORY" --config "$WRT_CONFIG" --driver "$WRT_DRIVER" --apply
 
       # save-always 已弃用且行为不可靠，改为独立的 restore/save 两步。
       # save 放在作业末尾并用 always()，保留「即使前面步骤失败也保存缓存」的语义；

@@ -50,28 +50,18 @@ if [ -z "$WRT_CONFIG" ] || [ -z "$WRT_INFO" ]; then
 	exit 0
 fi
 
-# ===== 资产名规则 =====
-# 与 WRT-CORE「Package Firmware」保持一致：资产名统一为
-#   <WRT_CONFIG>-<YYYYMMDD>[-<镜像类型>].<扩展名>
-# WRT_CONFIG 即 "<机型>-<模组插件>"（如 H5000M-qmodem-next），正则直接锚定
-# 配置名即可天然隔离同机型三套方案，不再需要从 .config 的 TARGET_DEVICE
-# 反推平台前缀（旧规则无法区分变体，且换源码分支就要跟着改）。
-# 日期用 [0-9]+ 而非写死 8 位，便于兼容过渡期混合命名的 Release。
-case "$WRT_CONFIG" in
-	H5000M-qmodem-next|H5000M-modem-pro|H5000M-mt5700) ;;
-	*) echo "::error::不支持的 H5000M 配置 '$WRT_CONFIG'"; exit 1 ;;
-esac
-PATTERN="^${WRT_CONFIG}-[0-9]+-sysupgrade\\.bin\$"
-
-# tag 语义来自 rust/src/github.rs：latest 取最新 Release，
-# latest@<正则> 只在该正则匹配的 Tag 里找最新。
-#   Release 标签格式为 <WRT_CONFIG>-<WRT_INFO>-<WRT_BRANCH>-<WRT_DATE>。
-# 三段锚定的必要性：
-#   - 只写 ^<WRT_CONFIG>- 会让 H5000M-qmodem 命中 H5000M-qmodem-next 的发布
-#     （前者是后者的字符串前缀）；
-#   - 追加 <WRT_INFO>-（源码 owner）后两者不再互相误匹配；
-#   - 再追加 <WRT_BRANCH>- 可防止同一 owner 换分支编译时跨分支取最新。
-# 分支名可能含点（如 openwrt-24.10），正则里 . 是通配符，需转义成 \. 。
+# 固定驱动和方案，匹配北京时间到秒的镜像名。
+. "$(dirname "$0")/H5000M-Profiles.sh"
+h5000m_profile "$WRT_CONFIG"
+EXPECTED_SOURCE="${WRT_SOURCE:-}"
+EXPECTED_BRANCH="$WRT_BRANCH"
+h5000m_driver "${WRT_DRIVER:-}"
+if [[ "$WRT_INFO" != "${WRT_SOURCE%%/*}" || "$EXPECTED_BRANCH" != "$WRT_BRANCH" ||
+      "$EXPECTED_SOURCE" != "$WRT_SOURCE" || "$UPGRADE_REPO" != Starktomy/OpenWRT-CI-H5000M ]]; then
+    echo "::error::固件来源与驱动不匹配"
+    exit 1
+fi
+PATTERN="^H5000M-${WRT_DRIVER}-${WRT_VARIANT}-[0-9]{8}-[0-9]{6}-sysupgrade\\.bin\$"
 BRANCH_RE="${WRT_BRANCH//./\\.}"
 if [ -n "$BRANCH_RE" ]; then
 	TAG="latest@^${WRT_CONFIG}-${WRT_INFO}-${BRANCH_RE}-"
@@ -121,7 +111,7 @@ grep -qF "option repo '${UPGRADE_REPO}'" "$TARGET" || {
 
 # 正则自检：构造示例产物名 / 示例标签，确认两条规则真能命中，
 # 避免上游 Regex::new 编译失败或锚点写错导致设备端 OTA 找不到固件。
-SAMPLE="${WRT_CONFIG}-20261109-sysupgrade.bin"
+SAMPLE="H5000M-${WRT_DRIVER}-${WRT_VARIANT}-20261109-083152-sysupgrade.bin"
 if [[ ! "$SAMPLE" =~ $PATTERN ]]; then
 	echo "::error::firmware_pattern 未匹配示例产物 ${SAMPLE}（规则=${PATTERN}）"
 	exit 1
@@ -141,15 +131,13 @@ import os
 from pathlib import Path
 repo = os.environ['ONLINE_UPGRADE_SOURCE_REPO']
 branch = os.environ['WRT_BRANCH']
-source = os.environ.get('WRT_SOURCE') or 'immortalwrt/immortalwrt'
-if (repo, os.environ['WRT_INFO'], source, branch) != ('Starktomy/OpenWRT-CI-H5000M', 'immortalwrt', 'immortalwrt/immortalwrt', 'master'):
-    raise SystemExit('Unsupported firmware source: cannot assign Wi-Fi driver identity')
-driver = 'mt76'
+source = os.environ['WRT_SOURCE']
+driver = os.environ['WRT_DRIVER']
 value = {
     'schema_version': 1, 'device': 'hiveton,h5000m', 'driver': driver, 'arch': 'aarch64',
     'variant': os.environ['WRT_CONFIG'].removeprefix('H5000M-'),
     'version': os.environ.get('WRT_DATE', ''), 'source_repo': source,
-    'source_branch': branch, 'ci_repo': repo, 'ota_client_commit': os.environ.get('ONLINE_UPGRADE_HASH', ''),
+    'source_branch': branch, 'source_commit': os.environ.get('WRT_HASH', ''), 'ci_repo': repo, 'ota_client_commit': os.environ.get('ONLINE_UPGRADE_HASH', ''),
     'build_run_id': os.environ.get('GITHUB_RUN_ID', ''), 'build_run_attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''),
 }
 path = Path('files/usr/share/h5000m/firmware.json')

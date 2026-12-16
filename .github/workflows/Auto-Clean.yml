@@ -4,9 +4,9 @@
 name: Auto-Clean
 
 on:
-  # 北京时间每月双数日 05:00 清理，成功后联动 MTK-AUTO 构建三套方案。
+  # 清理与固件编译独立调度。
   schedule:
-    - cron: '0 5 2-30/2 * *'
+    - cron: '0 3 * * *'
       timezone: Asia/Shanghai
   workflow_dispatch:
     inputs:
@@ -61,7 +61,7 @@ jobs:
           WORKFLOWS=$(gh api "repos/${{ github.repository }}/actions/workflows" --jq '.workflows[].id')
 
           for WF_ID in ${WORKFLOWS}; do
-            OLD_RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/${WF_ID}/runs?per_page=100&status=completed" \
+            OLD_RUNS=$(gh api --paginate "repos/${{ github.repository }}/actions/workflows/${WF_ID}/runs?per_page=100&status=completed" \
               --jq ".workflow_runs | map(select(.created_at < \"${CUTOFF_DATE}\")) | .[].id")
 
             for RUN_ID in ${OLD_RUNS}; do

@@ -49,14 +49,14 @@ def classify(release, configs):
         if driver is None:
             continue
         try:
-            datetime.strptime(match[2], "%y.%m.%d-%H.%M.%S")
+            stamp = datetime.strptime(match[2], "%y.%m.%d-%H.%M.%S").strftime("%Y%m%d-%H%M%S")
         except ValueError:
             return None
-        pattern = re.escape(config) + r"-\d{8}-sysupgrade\.bin"
+        expected = f"H5000M-{driver}-{config.removeprefix('H5000M-')}-{stamp}-sysupgrade.bin"
         if not any(
             asset.get("state") == "uploaded"
             and isinstance(asset.get("size"), int) and asset["size"] > 0
-            and re.fullmatch(pattern, asset.get("name", ""))
+            and asset.get("name") == expected
             for asset in release.get("assets", [])
         ):
             return None
@@ -77,7 +77,7 @@ def publication_key(release):
     return published, release_id
 
 
-def plan_releases(releases, configs, only_config=None):
+def plan_releases(releases, configs, only_config=None, only_driver=None):
     if not configs or (only_config and only_config not in configs):
         raise ValueError("H5000M 配置范围无效，拒绝清理")
     groups = defaultdict(list)
@@ -85,7 +85,7 @@ def plan_releases(releases, configs, only_config=None):
     seen = set()
     for release in releases:
         key = classify(release, configs)
-        if key is None or (only_config and key[1] != only_config):
+        if key is None or (only_config and key[1] != only_config) or (only_driver and key[0] != only_driver):
             ignored.append(release)
             continue
         publication_key(release)
@@ -133,6 +133,7 @@ def apply_deletions(repo, deletions, api=gh_api):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+    parser.add_argument("--driver", choices=("mt76", "mt_wifi7"))
     parser.add_argument("--config", help="发布后仅轮换当前方案，避免影响其他构建任务")
     parser.add_argument("--config-dir", type=Path, default=Path(__file__).resolve().parents[2] / "Config")
     parser.add_argument("--apply", action="store_true", help="实际删除；默认只预览")
@@ -141,7 +142,7 @@ def main():
         parser.error("--repo 必须是 owner/repo")
     configs = load_configs(args.config_dir)
     releases = fetch_releases(args.repo)
-    keep, delete, ignored = plan_releases(releases, configs, args.config)
+    keep, delete, ignored = plan_releases(releases, configs, args.config, args.driver)
     print(f"{'APPLY' if args.apply else 'PREVIEW'}: {args.repo}; 每种驱动 × 每套方案保留 {KEEP_COUNT} 版")
     for action, items in (("keep", keep), ("delete" if args.apply else "would-delete", delete)):
         for key, release in items:

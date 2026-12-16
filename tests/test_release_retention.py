@@ -14,12 +14,14 @@ CONFIGS = ["H5000M-" + variant for variant in ("qmodem-next", "modem-pro", "mt57
 
 
 def release(release_id, config, source="immortalwrt-master", day=1, **extra):
+    driver = retention.SOURCE_DRIVERS.get(source, "mt76")
+    prefix = f"H5000M-{driver}-{config.removeprefix('H5000M-')}"
     return {
         "id": release_id,
         "tag_name": f"{config}-{source}-26.11.{day:02d}-08.00.00",
         "published_at": f"2026-11-{day:02d}T00:00:00Z",
         "draft": False,
-        "assets": [{"name": f"{config}-202611{day:02d}-sysupgrade.bin", "size": 80000000, "state": "uploaded"}],
+        "assets": [{"name": f"{prefix}-202611{day:02d}-080000-sysupgrade.bin", "size": 80000000, "state": "uploaded"}],
         **extra,
     }
 
@@ -48,6 +50,14 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual([r["id"] for _, r in keep], [4, 3, 2])
         self.assertEqual([r["id"] for _, r in delete], [1])
         self.assertEqual(ignored, legacy)
+
+    def test_parallel_sdk_open_releases_have_independent_cleanup(self):
+        builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]
+        builds += [release(10+i, CONFIGS[0], "chasey-dev-25.12-dev-wifi7", i) for i in range(1, 5)]
+        for driver, first in [("mt76", 1), ("mt_wifi7", 11)]:
+            keep, delete, ignored = retention.plan_releases(builds, CONFIGS, CONFIGS[0], driver)
+            self.assertEqual([r["id"] for _, r in delete], [first])
+            self.assertEqual((len(keep), len(ignored)), (3, 4))
 
     def test_pagination_sorted_globally_and_duplicates_ignored(self):
         builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]

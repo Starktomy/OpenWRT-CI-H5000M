@@ -5,7 +5,7 @@
 
 用法（CI 与本地均可）：
     python3 Scripts/check_defconfig.py \
-        --config wrt/.config \
+        --driver mt76 --config wrt/.config \
         --requested wrt/.config.requested \
         --variant qmodem-next \
         --name H5000M-qmodem-next
@@ -46,7 +46,8 @@ def parse_config(path):
 
 
 class Checker:
-    def __init__(self, name, variant, actual, requested):
+    def __init__(self, name, variant, actual, requested, driver):
+        self.driver = driver
         self.name = name
         self.variant = variant
         self.actual = actual
@@ -64,6 +65,39 @@ class Checker:
         value = self.actual.get(symbol)
         if value == "y":
             self.errors.append(f"{symbol} 不应编入固件，实际为 y（{reason}）")
+
+    def check_mtk_wifi7(self):
+        for name in (
+            "kmod-mt_wifi7", "kmod-mt_wifi_osal", "kmod-mt_hwifi", "kmod-mt7992",
+            "kmod-mediatek_hnat", "kmod-warp", "kmod-mt798x-2p5g-phy",
+            "mtwifi-cfg-ucode", "iwinfo-ucode", "wifi-profile", "hnat-detect",
+            "luci-app-mtwifi-cfg", "luci-app-turboacc-mtk", "wpad-openssl",
+            "kmod-usb-net-qmi-wwan", "kmod-usb-net-cdc-mbim",
+            "kmod-usb-net-cdc-ether", "kmod-usb-net-cdc-ncm", "kmod-usb-net-rndis",
+        ):
+            self.require(f"CONFIG_PACKAGE_{name}", "H5000M SDK 无线、加速与 USB 5G 配套")
+        for name in (
+            "kmod-mt76", "kmod-mt76-core", "kmod-mt76-connac", "kmod-mt7996e",
+            "kmod-mt7992-23-firmware", "kmod-mt_wifi", "kmod-mt_wifi_cmn",
+            "mtwifi-cfg", "iwinfo", "luci-app-turboacc",
+        ):
+            symbol = f"CONFIG_PACKAGE_{name}"
+            if self.actual.get(symbol) in ("y", "m"):
+                self.errors.append(f"{symbol} 与所选 SDK 无线/加速栈冲突")
+        for symbol, expected in {
+            "CONFIG_WARP_CONFIG_MODE": "1",
+            "CONFIG_WARP_VERSION": '"3_1"',
+            "CONFIG_WARP_CHIPSET": '"mt7987"',
+            "CONFIG_MTK_HWIFI_MT7992_RRO_MODE": "5",
+            "CONFIG_MTK_WIFI7_SKU_TYPE": '"BE5040"',
+            "CONFIG_first_card_name": '"MT7992"',
+            "CONFIG_first_card_profile_path": '"/etc/wireless/mediatek/mt7992.5040.1.dat"',
+            "CONFIG_first_card_EEPROM_offset": '"0x0"',
+            "CONFIG_first_card_EEPROM_size": '"0x1e00"',
+            "CONFIG_first_card_EEPROM_def_bin_path": '"/lib/firmware/MT7991_MT7976_EEPROM_BE5040_iPAiLNA.bin"',
+        }.items():
+            if self.actual.get(symbol) != expected:
+                self.errors.append(f"{symbol} 应为 {expected}，实际为 {self.actual.get(symbol, '<缺失>')}")
 
     def check_requested(self):
         dropped = []
@@ -98,7 +132,6 @@ class Checker:
         if self.variant == "mt5700":
             self.require(f"CONFIG_PACKAGE_luci-app-{self.variant}", "所选独立模组管理插件")
             self.require(f"CONFIG_PACKAGE_luci-i18n-{self.variant}-zh-cn", "配套中文翻译")
-            self.require("CONFIG_PACKAGE_input-support", "USB 设备兼容门控")
             self.require("CONFIG_PACKAGE_kmod-usb-serial-option", "模组 AT 串口")
             self.require("CONFIG_PACKAGE_kmod-usb-net-cdc-ncm", "蜂窝 NCM 数据接口")
             self.require("CONFIG_PACKAGE_odhcp6c", "蜂窝 IPv6")
@@ -116,8 +149,6 @@ class Checker:
         if self.variant == "modem-pro":
             self.require("CONFIG_PACKAGE_modem-pro", "Modem Pro 唯一模组管理包")
             self.require("CONFIG_MODEM_PRO_HOST_RUST", "宿主 rustup 直编开关")
-            self.require("CONFIG_PACKAGE_input-support", "USB 串口 / HID 特性门控")
-            self.require("CONFIG_PACKAGE_audio-support", "音频设备特性门控")
             self.require("CONFIG_PACKAGE_kmod-usb-net-qmi-wwan", "Modem Pro QMI 拨号")
 
             qmodem_symbols = [
@@ -147,8 +178,6 @@ class Checker:
             ("CONFIG_PACKAGE_kmod-usb-acm", "QModem 硬依赖"),
             ("CONFIG_PACKAGE_kmod-usb-serial-qualcomm", "QModem 硬依赖"),
             ("CONFIG_PACKAGE_kmod-usb-serial-option", "模组 AT 串口"),
-            ("CONFIG_PACKAGE_input-support", "input/HID 特性门控"),
-            ("CONFIG_PACKAGE_audio-support", "音频类特性门控（kmod-sound-core/usb-audio 依赖）"),
             ("CONFIG_PACKAGE_ubus-at-daemon", "QModem AT ubus 守护进程"),
             ("CONFIG_PACKAGE_sms-tool", "短信工具"),
             ("CONFIG_PACKAGE_sms-tool_q", "QModem 短信工具"),
@@ -199,6 +228,14 @@ class Checker:
         self.check_requested()
         self.check_variant()
         self.check_device()
+        if self.driver == "mt_wifi7":
+            self.check_mtk_wifi7()
+            self.require("CONFIG_PACKAGE_kmod-input-core", "SDK 输入驱动")
+        else:
+            self.require("CONFIG_PACKAGE_input-support", "主线输入设备门控")
+            self.require("CONFIG_PACKAGE_audio-support", "主线音频门控")
+            for package in ("kmod-mt_wifi7", "kmod-mt_hwifi", "kmod-mediatek_hnat", "kmod-warp"):
+                self.forbid("CONFIG_PACKAGE_" + package, "开源驱动不能混装 SDK 无线或加速栈")
         return self.errors
 
 
@@ -206,6 +243,7 @@ def main():
     parser = argparse.ArgumentParser(description="Validate defconfig result for this repository")
     parser.add_argument("--config", required=True, help="defconfig 之后的 .config")
     parser.add_argument("--requested", required=True, help="defconfig 之前合并出的 .config")
+    parser.add_argument("--driver", required=True, choices=["mt76", "mt_wifi7"])
     parser.add_argument("--variant", required=True, choices=["qmodem-next", "modem-pro", "mt5700"])
     parser.add_argument("--name", required=True, help="配置名，如 H5000M-qmodem-next")
     args = parser.parse_args()
@@ -219,7 +257,7 @@ def main():
         f"actual={sum(1 for v in actual.values() if v == 'y')} y-symbols"
     )
 
-    errors = Checker(args.name, args.variant, actual, requested).run()
+    errors = Checker(args.name, args.variant, actual, requested, args.driver).run()
     if errors:
         for message in errors:
             print(f"::error title=Config assertion failed::{args.name}: {message}")

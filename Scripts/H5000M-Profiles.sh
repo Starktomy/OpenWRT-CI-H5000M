@@ -30,3 +30,24 @@ h5000m_profile() {
 	fi
 	export WRT_VARIANT WRT_VARIANT_CONFIG H5000M_FANCONTROL_REPO H5000M_RUST_FAN
 }
+
+h5000m_driver() {
+	case "${1:-}" in
+		mt76)
+			WRT_SOURCE=immortalwrt/immortalwrt
+			WRT_BRANCH=master
+			WRT_KERNEL=6.18
+			;;
+		mt_wifi7)
+			WRT_SOURCE=chasey-dev/immortalwrt-mt798x-rebase
+			WRT_BRANCH=25.12-dev-wifi7
+			WRT_KERNEL=6.12
+			;;
+		*)
+			echo "::error::不支持的无线驱动 '${1:-}'" >&2
+			return 1
+			;;
+	esac
+	WRT_REPO="https://github.com/$WRT_SOURCE.git"
+	export WRT_SOURCE WRT_BRANCH WRT_KERNEL WRT_REPO
+}

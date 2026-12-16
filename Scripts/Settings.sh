@@ -1,30 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
-
-fail() {
-	echo "::error::$*"
-	exit 1
-}
-
-warn() {
-	echo "::warning::$*"
-}
-
-# 源码替换必须校验「是否真的命中」：sed -i 匹配 0 处仍返回 0，
-# 静默失配会变成「编译全绿、固件里却是上游默认值」。
-sed_verify() {
-	local file="$1" expr="$2" desc="$3" before after
-	before="$(cksum < "$file")"
-	sed -i "$expr" "$file"
-	after="$(cksum < "$file")"
-	if [ "$before" = "$after" ]; then
-		warn "无线源码注入未命中（$desc）：$expr —— 已由 uci-defaults 兜底"
-		return 1
-	fi
-	echo "wifi sed hit: $desc"
-	return 0
-}
+set -e -o pipefail
 
 #移除luci-app-attendedsysupgrade
 sed -i "/attendedsysupgrade/d" $(find ./feeds/luci/collections/ -type f -name "Makefile")
@@ -35,16 +12,24 @@ sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" $(find ./feeds/luci/modules/luci-m
 #添加编译日期标识
 sed -i "s/(\(luciversion || ''\))/(\1) + (' \/ $WRT_MARK-$WRT_DATE')/g" $(find ./feeds/luci/modules/luci-mod-status/ -type f -name "10_system.js")
 
-# 上游的 mac80211.uc 已改用对象字面量；通过原生 preset 和首启 UCI 注入。
+# mtwifi-cfg-ucode 使用 l1profile 动态设备名，在生成 UCI 配置时注入默认参数。
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-bash "$SCRIPT_DIR/Seed-Factory-Defaults.sh" || exit 1
+if [ "$WRT_DRIVER" = mt_wifi7 ]; then
+    python3 "$SCRIPT_DIR/prepare_mtk_wifi7.py" --root "$PWD" \
+    --ssid "$WRT_SSID" --key "$WRT_WORD" \
+    --encryption "${WIFI_ENCRYPTION:-psk-mixed}" --country "${WIFI_COUNTRY:-CN}" \
+    --width-2g "${WIFI_2G_WIDTH:-40}" --width-5g "${WIFI_5G_WIDTH:-160}"
+fi
+
+# 保留 SDK 的 ucode、EEPROM 与 HNAT 适配；共同的首启策略在此生成。
+bash "$SCRIPT_DIR/Seed-Factory-Defaults.sh"
 
 # ===== 在线升级插件：按机型生成出厂预设 =====
 # 必须在 make defconfig 之前执行：此刻 .config 已含 Config/GENERAL.txt 的
 # CONFIG_PACKAGE_luci-app-online-upgrade=y，脚本据此决定是否生成
 # ./files/etc/config/online-upgrade（覆盖包自带的 conffile）。
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-bash "$SCRIPT_DIR/OnlineUpgradePreset.sh" || exit 1
+bash "$SCRIPT_DIR/OnlineUpgradePreset.sh"
 
 CFG_FILE="./package/base-files/files/bin/config_generate"
 #修改默认IP地址

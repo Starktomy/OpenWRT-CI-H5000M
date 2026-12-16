@@ -16,5 +16,11 @@ jobs:
         run: |
           git diff --check
           while IFS= read -r -d '' script; do bash -n "$script"; done < <(find Scripts .github/scripts -type f -name '*.sh' -print0)
-      - name: Test CI defaults, profiles, OTA identity and release retention
+      - name: Fetch SDK configuration test sources
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 Scripts/fetch_sdk_test_sources.py --output "$RUNNER_TEMP/sdk-test-sources"
+      - name: Test SDK EEPROM, Wi-Fi, OTA identity and CI policies
+        env:
+          H5000M_SDK_SOURCE: ${{ runner.temp }}/sdk-test-sources
         run: python3 -m unittest discover -s tests -v
