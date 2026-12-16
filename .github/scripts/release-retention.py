@@ -17,23 +17,20 @@ from urllib.parse import quote
 KEEP_COUNT = 3
 SOURCE_DRIVERS = {
     "immortalwrt-master": "mt76",
-    "VIKINGYFY-owrt": "mt76",
-    "chasey-dev-25.12": "mt76",
     "chasey-dev-25.12-dev-wifi7": "mt_wifi7",
 }
 
 
 def load_configs(directory):
-    configs = sorted(
-        path.stem for path in directory.glob("H5000M-*.txt")
-        if re.search(
-            r"^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_hiveton_h5000m=y$",
-            path.read_text(), re.M,
-        )
-    )
-    if not configs:
+    board = directory / "H5000M.txt"
+    if not board.is_file() or not re.search(
+        r"^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_hiveton_h5000m=y$", board.read_text(), re.M
+    ):
         raise ValueError(f"{directory} 中没有 H5000M 设备配置，拒绝清理")
-    return configs
+    variants = ("qmodem-next", "modem-pro", "mt5700")
+    if not all((directory / f"{variant.upper()}.txt").is_file() for variant in variants):
+        raise ValueError("缺少 H5000M 方案文件，拒绝清理")
+    return [f"H5000M-{variant}" for variant in variants]
 
 
 def classify(release, configs):

@@ -30,15 +30,6 @@ on:
       WRT_WORD:
         required: false
         type: string
-      WRT_REPO:
-        required: true
-        type: string
-      WRT_BRANCH:
-        required: true
-        type: string
-      WRT_SOURCE:
-        required: true
-        type: string
       WRT_PACKAGE:
         required: false
         type: string
@@ -55,15 +46,15 @@ env:
   WRT_WORD: ${{inputs.WRT_WORD}}
   WRT_IP: ${{inputs.WRT_IP}}
   WRT_PW: ${{inputs.WRT_PW}}
-  WRT_REPO: ${{inputs.WRT_REPO}}
-  WRT_BRANCH: ${{inputs.WRT_BRANCH}}
-  WRT_SOURCE: ${{inputs.WRT_SOURCE}}
+  WRT_REPO: https://github.com/immortalwrt/immortalwrt.git
+  WRT_BRANCH: master
+  WRT_SOURCE: immortalwrt/immortalwrt
   WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
   WRT_TEST: ${{inputs.WRT_TEST}}
 
 jobs:
   core:
-    name: ${{inputs.WRT_SOURCE}}
+    name: mt76
     # 统一使用 Ubuntu 26.04（ubuntu-latest 自 2026-10-19 起滚动迁移到 26.04，
     # 显式写 ubuntu-26.04 可避免迁移期内落到 24.04 造成行为不一致）。
     # 上游 init_build_environment.sh 只识别到 noble，已在初始化步骤注入兼容补丁，
@@ -205,7 +196,7 @@ jobs:
             echo "$VAR=${!VAR}" >> "$GITHUB_ENV"
           done
 
-          CONFIG_FILE="$GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt"
+          CONFIG_FILE="$GITHUB_WORKSPACE/Config/H5000M.txt"
           if [ ! -s "$CONFIG_FILE" ]; then
             echo "::error title=Missing firmware configuration::Configuration '$WRT_CONFIG' was not found at $CONFIG_FILE."
             echo "Available configurations:"
@@ -249,7 +240,7 @@ jobs:
             DEFAULT_BRANCH="$(git ls-remote --symref "$WRT_REPO" HEAD 2>/dev/null | awk '/^ref:/ {sub("refs/heads/", "", $2); print $2; exit}')"
             echo "::error title=Source branch not found::Branch '$WRT_BRANCH' does not exist in $WRT_REPO."
             if [ -n "$DEFAULT_BRANCH" ]; then
-              echo "The repository default branch is '$DEFAULT_BRANCH'. Update the BRANCH workflow input and rerun."
+              echo "The repository default branch is '$DEFAULT_BRANCH'. Check the configured upstream branch."
             fi
             exit 1
           fi
@@ -257,6 +248,13 @@ jobs:
           git clone --depth=1 --single-branch --branch "$WRT_BRANCH" "$WRT_REPO" ./wrt/
 
           cd ./wrt/ && echo "WRT_HASH=$(git log -1 --pretty=format:'%h')" >> $GITHUB_ENV
+
+          test -s package/kernel/mt76/Makefile
+          # 分支跟随上游更新，内核主次版本变化时需先复核驱动适配。
+          grep -Fxq 'KERNEL_PATCHVER:=6.18' target/linux/mediatek/Makefile || {
+            echo "::error::H5000M mt76 仅支持 Linux 6.18.x"
+            exit 1
+          }
 
           # GitHub Action 移除国内下载源
           PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
@@ -308,7 +306,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           # 保存同样由末尾的 actions/cache/save 步骤完成，编译失败也保留已下载的源码包
-          # 下载的源码包按「源码 + 分支」单独缓存，供五套方案复用
+          # 下载的源码包按「源码 + 分支」单独缓存，供三套方案复用
           key: wrt-dl-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_HASH}}
           restore-keys: |
             wrt-dl-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
@@ -405,7 +403,7 @@ jobs:
           fi
 
       - name: Import H5000M-OTA client (catalog and upgrade policy)
-        # H5000M 五套方案接入在线升级插件 v2（Rust 后端）。必须在 make defconfig 之前完成，
+        # H5000M 三套方案接入在线升级插件 v2（Rust 后端）。必须在 make defconfig 之前完成，
         # 否则 Config/GENERAL.txt 里的 CONFIG_PACKAGE_luci-app-online-upgrade=y
         # 找不到包而被 Kconfig 丢弃。脚本内部做结构断言与行尾归一化，失败即红。
         run: |
@@ -429,8 +427,9 @@ jobs:
           cd ./wrt/
 
           VARIANT_FILE="$GITHUB_WORKSPACE/Config/$WRT_VARIANT_CONFIG"
-          cat "$WRT_CONFIG_FILE" "$GITHUB_WORKSPACE/Config/GENERAL.txt" >> .config
-          if [ "$WRT_VARIANT" = mt5700 ] || [ "$WRT_VARIANT" = mt5700m ]; then
+          # 清除 feeds 扫描时生成的其他设备默认项，Modem Pro 的 Rust 开关由方案文件恢复。
+          cat "$WRT_CONFIG_FILE" "$GITHUB_WORKSPACE/Config/GENERAL.txt" > .config
+          if [ "$WRT_VARIANT" = mt5700 ]; then
             cat "$GITHUB_WORKSPACE/Config/MODEM-STANDALONE.txt" >> .config
           fi
           cat "$VARIANT_FILE" >> .config
@@ -475,8 +474,8 @@ jobs:
 
       - name: Rust Cache (online-upgrade)
         # 缓存 ~/.cargo（registry 元数据与 crate 包）与 cargo target 目录：
-        # 同一 commit 重复构建、以及五套方案之间的重复构建都只做增量编译。
-        # 不设 per-config key，让 H5000M 五套方案共用一份缓存（target 下按
+        # 同一 commit 重复构建、以及三套方案之间的重复构建都只做增量编译。
+        # 不设 per-config key，让 H5000M 三套方案共用一份缓存（target 下按
         # target-triple 分目录，互不覆盖）；key 由 Cargo.lock 哈希决定，
         # 依赖变动时自动失效重建，不会拿到过期产物。
         if: env.WRT_TEST != 'true'
@@ -684,7 +683,7 @@ jobs:
 
           # 产物统一命名：<机型>-<模组插件>-<编译日期>[-<镜像类型>].<扩展名>
           # WRT_CONFIG 本身即 "<机型>-<模组插件>"（如 H5000M-qmodem-next），
-          # 只靠文件名即可区分 qmodem-next / qmodem / modem-pro / mt5700 / mt5700m，
+          # 只靠文件名即可区分 qmodem-next / modem-pro / mt5700，
           # 镜像类型后缀区分 sysupgrade 与 factory。
           # 源码与时间戳等冗余信息保留在 Release 标签与描述里，不再塞进文件名。
           #

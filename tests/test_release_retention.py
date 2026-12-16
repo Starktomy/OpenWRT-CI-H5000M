@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("retention", ROOT / ".github/scripts/release-retention.py")
 retention = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(retention)
-CONFIGS = ["H5000M-" + variant for variant in ("qmodem-next", "qmodem", "modem-pro", "mt5700", "mt5700m")]
+CONFIGS = ["H5000M-" + variant for variant in ("qmodem-next", "modem-pro", "mt5700")]
 
 
 def release(release_id, config, source="immortalwrt-master", day=1, **extra):
@@ -25,35 +25,29 @@ def release(release_id, config, source="immortalwrt-master", day=1, **extra):
 
 
 class RetentionTests(unittest.TestCase):
-    def test_all_ten_groups_keep_three(self):
+    def test_all_six_groups_keep_three(self):
         builds = []
         for config in CONFIGS:
             for source in ("immortalwrt-master", "chasey-dev-25.12-dev-wifi7"):
                 for day in range(1, 6):
                     builds.append(release(len(builds) + 1, config, source, day))
         keep, delete, ignored = retention.plan_releases(builds, CONFIGS)
-        self.assertEqual(len(keep), 30)
-        self.assertEqual(len(delete), 20)
+        self.assertEqual(len(keep), 18)
+        self.assertEqual(len(delete), 12)
         self.assertEqual(ignored, [])
         for driver in ("mt76", "mt_wifi7"):
             for config in CONFIGS:
                 retained = [r for group, r in keep if group == (driver, config)]
                 self.assertEqual([r["published_at"][8:10] for r in retained], ["05", "04", "03"])
 
-    def test_same_driver_sources_share_three_slots(self):
-        builds = [release(i, CONFIGS[0], source, i) for i, source in enumerate(
-            ("immortalwrt-master", "VIKINGYFY-owrt", "chasey-dev-25.12", "VIKINGYFY-owrt"), 1
-        )]
-        keep, delete, _ = retention.plan_releases(builds, CONFIGS)
+    def test_retired_profiles_and_sources_are_not_rotated(self):
+        builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]
+        legacy = [release(10, "H5000M-qmodem"), release(11, "H5000M-mt5700m"),
+                  release(12, CONFIGS[1], "VIKINGYFY-owrt"), release(13, CONFIGS[2], "chasey-dev-25.12")]
+        keep, delete, ignored = retention.plan_releases(builds + legacy, CONFIGS)
         self.assertEqual([r["id"] for _, r in keep], [4, 3, 2])
         self.assertEqual([r["id"] for _, r in delete], [1])
-
-    def test_qmodem_prefix_does_not_mix_next(self):
-        builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]
-        builds += [release(10, "H5000M-qmodem", day=1)]
-        keep, delete, _ = retention.plan_releases(builds, CONFIGS)
-        self.assertIn(10, [r["id"] for _, r in keep])
-        self.assertEqual([r["id"] for _, r in delete], [1])
+        self.assertEqual(ignored, legacy)
 
     def test_pagination_sorted_globally_and_duplicates_ignored(self):
         builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]

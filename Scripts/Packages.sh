@@ -178,7 +178,7 @@ FIX_QMODEM_VERSION() {
 # 已将它们设为 n，但克隆与 feed 注册仍会污染包索引、增加扫描时间，并可能在
 # 上游依赖变化时被意外选中（例如 qmodem-generic 的 DEPENDS:=+qmodem）。
 # 因此在源头按配置隔离，Modem Pro 构建完全不接触 QModem 仓库。
-if [[ "$WRT_VARIANT" == qmodem || "$WRT_VARIANT" == qmodem-next ]]; then
+if [[ "$WRT_VARIANT" == qmodem-next ]]; then
 	# 所有 QModem 变体共用核心脚本包；前端由 QMODEM*.txt 选择
 	UPDATE_PACKAGE "qmodem" "FUjr/QModem" "main"
 	REGISTER_QMODEM_FEED
@@ -279,7 +279,6 @@ FIX_SINGBOX_STALE_PATCH
 UPDATE_PACKAGE "luci-app-h5000m-fancontrol" "$H5000M_FANCONTROL_REPO" "main"
 case "$WRT_VARIANT" in
 	mt5700) UPDATE_PACKAGE "luci-app-mt5700" "LianXia233/luci-app-mt5700" "main" ;;
-	mt5700m) UPDATE_PACKAGE "luci-app-mt5700m" "FAN789/luci-app-mt5700m" "main" ;;
 esac
 bash "$(dirname "$PROFILE_SCRIPT")/Prepare-Device-Packages.sh" "$WRT_CONFIG" "$(pwd)/.."
 UPDATE_PACKAGE "luci-app-h5000m-netmode" "LianXia233/luci-app-h5000m-netmode" "main"

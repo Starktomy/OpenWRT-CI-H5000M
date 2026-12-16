@@ -9,11 +9,6 @@ h5000m_profile() {
 			WRT_VARIANT_CONFIG=QMODEM-NEXT.txt
 			H5000M_FANCONTROL_REPO=LianXia233/luci-app-h5000m-fancontrol
 			;;
-		H5000M-qmodem)
-			WRT_VARIANT=qmodem
-			WRT_VARIANT_CONFIG=QMODEM.txt
-			H5000M_FANCONTROL_REPO=FAN789/luci-app-h5000m-fancontrol
-			;;
 		H5000M-modem-pro)
 			WRT_VARIANT=modem-pro
 			WRT_VARIANT_CONFIG=MODEM-PRO.txt
@@ -23,11 +18,6 @@ h5000m_profile() {
 			WRT_VARIANT=mt5700
 			WRT_VARIANT_CONFIG=MT5700.txt
 			H5000M_FANCONTROL_REPO=LianXia233/luci-app-h5000m-fancontrol
-			;;
-		H5000M-mt5700m)
-			WRT_VARIANT=mt5700m
-			WRT_VARIANT_CONFIG=MT5700M.txt
-			H5000M_FANCONTROL_REPO=FAN789/luci-app-h5000m-fancontrol
 			;;
 		*)
 			echo "::error::不支持的 H5000M 配置 '${1:-}'" >&2

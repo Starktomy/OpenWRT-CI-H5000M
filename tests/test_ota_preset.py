@@ -17,7 +17,7 @@ class OtaPresetTests(unittest.TestCase):
     def test_all_profiles_embed_real_identity_and_default_to_clean(self):
         closed = 'SOURCE_REPO:-Starktomy/CloseWRT-CI-H5000M}' in SCRIPT.read_text()
         owner, branch, driver = ('chasey-dev', '25.12-dev-wifi7', 'mt_wifi7') if closed else ('immortalwrt', 'master', 'mt76')
-        for variant in ('qmodem-next', 'qmodem', 'modem-pro', 'mt5700', 'mt5700m'):
+        for variant in ('qmodem-next', 'modem-pro', 'mt5700'):
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
                 result = self.run_preset(directory, variant, owner, branch)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -28,6 +28,15 @@ class OtaPresetTests(unittest.TestCase):
                 config = (Path(directory) / 'files/etc/config/online-upgrade').read_text()
                 self.assertIn("option keep_config '0'", config)
                 self.assertIn("option plugin_repo 'Starktomy/H5000M-OTA'", config)
+
+    def test_retired_profiles_or_sources_do_not_generate_identity(self):
+        for variant, owner, branch in [
+            ('qmodem', 'immortalwrt', 'master'), ('mt5700m', 'immortalwrt', 'master'),
+            ('modem-pro', 'VIKINGYFY', 'owrt'), ('mt5700', 'chasey-dev', '25.12'),
+        ]:
+            with self.subTest(variant=variant, owner=owner), tempfile.TemporaryDirectory() as directory:
+                self.assertNotEqual(self.run_preset(directory, variant, owner, branch).returncode, 0)
+                self.assertFalse((Path(directory) / 'files/usr/share/h5000m/firmware.json').exists())
 
     def test_unknown_source_fails_instead_of_inventing_identity(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -57,18 +57,12 @@ case "$WRT_VARIANT" in
 			root/usr/share/rpcd/acl.d/luci-app-mt5700.json
 		record H5000M_MODEM_VERSION "LianXia233/luci-app-mt5700 $(version_of "$MODEM_DIR")"
 		;;
-	mt5700m)
-		MODEM_DIR="$BUILD_ROOT/package/luci-app-mt5700m"
-		require_files "$MODEM_DIR" luci-app-mt5700m/Makefile mt5700m-transport/Makefile \
-			mt5700m-transport/src/transport.c luci-app-mt5700m/root/usr/sbin/mt5700m-manager
-		record H5000M_MODEM_VERSION "FAN789/luci-app-mt5700m $(version_of "$MODEM_DIR/luci-app-mt5700m")"
-		;;
 esac
 
 # 修复打包时丢失的脚本执行位，保留前端、源码和版权信息。
 package_roots=("$FAN_DIR/root")
 if [ -n "${MODEM_DIR:-}" ]; then
-	package_roots+=("$MODEM_DIR/root" "$MODEM_DIR/luci-app-mt5700m/root")
+	package_roots+=("$MODEM_DIR/root")
 fi
 for directory in "${package_roots[@]}"; do
 	[ -d "$directory" ] || continue

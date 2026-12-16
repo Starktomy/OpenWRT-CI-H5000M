@@ -26,14 +26,4 @@ case "$WRT_VARIANT" in
 			for test in tests/*-test.js; do node "$test"; done
 		)
 		;;
-	mt5700m)
-		(
-			cd "$BUILD_ROOT/package/luci-app-mt5700m"
-			for test in luci-app-mt5700m/tests/*.sh; do sh "$test"; done
-			transport="$(mktemp -d)"
-			trap 'rm -rf "$transport"' EXIT
-			gcc -O2 -Wall -Wextra -Werror mt5700m-transport/src/transport.c -o "$transport/mt5700m-transport"
-			TRANSPORT_BIN="$transport/mt5700m-transport" python3 mt5700m-transport/tests/test_transport.py
-		)
-		;;
 esac

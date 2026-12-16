@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
-# 定时自动编译：北京时间每月双数日 05:00，Auto-Clean 清理成功后构建五套方案
+# 定时自动编译：北京时间每月双数日 05:00，Auto-Clean 清理成功后构建三套方案
 name: MTK-AUTO
 
 on:
@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       TEST:
-        description: '只验证五套配置与插件，不编译或发布固件'
+        description: '只验证三套配置与插件，不编译或发布固件'
         required: false
         type: boolean
         default: false
@@ -34,32 +34,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # H5000M：Next / 传统版 / Modem Pro / MT5700 / MT5700M
-          # QModem 使用官方 master，其余方案使用 VIKINGYFY/owrt
-          - CONFIG: H5000M-qmodem-next
-            SOURCE: immortalwrt/immortalwrt
-            BRANCH: master
-          - CONFIG: H5000M-qmodem
-            SOURCE: immortalwrt/immortalwrt
-            BRANCH: master
-          - CONFIG: H5000M-modem-pro
-            SOURCE: VIKINGYFY/immortalwrt
-            BRANCH: owrt
-          - CONFIG: H5000M-mt5700
-            SOURCE: VIKINGYFY/immortalwrt
-            BRANCH: owrt
-          - CONFIG: H5000M-mt5700m
-            SOURCE: VIKINGYFY/immortalwrt
-            BRANCH: owrt
+        CONFIG:
+          - H5000M-qmodem-next
+          - H5000M-modem-pro
+          - H5000M-mt5700
 
     uses: ./.github/workflows/WRT-CORE.yml
     with:
       WRT_CONFIG: ${{ matrix.CONFIG }}
-
-      WRT_REPO: https://github.com/${{ matrix.SOURCE }}.git
-      WRT_BRANCH: ${{ matrix.BRANCH }}
-      WRT_SOURCE: ${{ matrix.SOURCE }}
-
       WRT_PACKAGE: ${{ inputs.PACKAGE }}
       WRT_TEST: ${{ toJSON(inputs.TEST || false) }}

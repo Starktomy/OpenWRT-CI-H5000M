@@ -16,7 +16,7 @@
    且不得混入厂商 QMI 驱动；
 3. 传统 / Next 前端互斥，Next 的 qmodem-smsd / sms-forwarder-next 必须存在；
 4. Modem Pro：modem-pro 必须存在，且不得出现任何 QModem 组件；
-5. MT5700 / MT5700M 仅启用所选插件、翻译与传输依赖；
+5. MT5700 仅启用所选插件、翻译与 RPC 依赖；
 6. 校验 H5000M 设备符号与专有插件。
 """
 
@@ -78,7 +78,7 @@ class Checker:
             self.errors.append(f"配置被 defconfig 静默丢弃：{line}")
 
     def check_variant(self):
-        variants = ("qmodem", "qmodem-next", "modem-pro", "mt5700", "mt5700m")
+        variants = ("qmodem-next", "modem-pro", "mt5700")
         if self.variant not in variants:
             self.errors.append(f"不支持的模组方案：{self.variant}")
             return
@@ -88,13 +88,14 @@ class Checker:
         for variant, symbol in (
             ("modem-pro", "CONFIG_PACKAGE_modem-pro"),
             ("mt5700", "CONFIG_PACKAGE_luci-app-mt5700"),
-            ("mt5700m", "CONFIG_PACKAGE_luci-app-mt5700m"),
-            ("mt5700m", "CONFIG_PACKAGE_mt5700m-transport"),
         ):
             if self.variant != variant:
                 self.forbid(symbol, "不同模组管理方案不能同时占用 AT 串口")
 
-        if self.variant in ("mt5700", "mt5700m"):
+        for package in ("luci-app-mt5700m", "mt5700m-transport", "luci-app-qmodem"):
+            self.forbid("CONFIG_PACKAGE_" + package, "已停止构建的模组方案")
+
+        if self.variant == "mt5700":
             self.require(f"CONFIG_PACKAGE_luci-app-{self.variant}", "所选独立模组管理插件")
             self.require(f"CONFIG_PACKAGE_luci-i18n-{self.variant}-zh-cn", "配套中文翻译")
             self.require("CONFIG_PACKAGE_input-support", "USB 设备兼容门控")
@@ -108,12 +109,8 @@ class Checker:
                 "qmodem-smsd", "qmodem-sipd", "quectel-CM-5G-M",
             ):
                 self.forbid(f"CONFIG_PACKAGE_{symbol}", "独立插件必须与 QModem 隔离")
-            if self.variant == "mt5700m":
-                self.require("CONFIG_PACKAGE_mt5700m-transport", "原生串口传输程序")
-                self.require("CONFIG_PACKAGE_flock", "串口操作互斥")
-            else:
-                self.require("CONFIG_BUSYBOX_CONFIG_NC", "LuCI RPC 到本地 Rust 后端")
-                self.require("CONFIG_BUSYBOX_CONFIG_TIMEOUT", "本地 RPC 请求超时")
+            self.require("CONFIG_BUSYBOX_CONFIG_NC", "LuCI RPC 到本地 Rust 后端")
+            self.require("CONFIG_BUSYBOX_CONFIG_TIMEOUT", "本地 RPC 请求超时")
             return
 
         if self.variant == "modem-pro":
@@ -169,20 +166,12 @@ class Checker:
         ):
             self.forbid(symbol, "已选择通用 QMI，厂商驱动会造成同名模块冲突")
 
-        if self.variant == "qmodem":
-            self.require("CONFIG_PACKAGE_luci-app-qmodem", "传统 LuCI 前端")
-            self.require("CONFIG_PACKAGE_luci-i18n-qmodem-zh-cn", "传统前端中文翻译")
-            self.forbid("CONFIG_PACKAGE_luci-app-qmodem-next", "传统 / Next 前端互斥")
-            self.forbid("CONFIG_PACKAGE_sms-forwarder-next", "仅 Next 变体使用")
-            self.forbid("CONFIG_PACKAGE_qmodem-smsd", "仅 Next 变体使用")
-            self.forbid("CONFIG_PACKAGE_qmodem-sipd", "Next 的 VoIP 组件，未启用")
-        else:
-            self.require("CONFIG_PACKAGE_luci-app-qmodem-next", "Next LuCI 前端")
-            self.require("CONFIG_PACKAGE_qmodem-smsd", "Next 短信守护进程")
-            self.require("CONFIG_PACKAGE_sms-forwarder-next", "Next 短信转发")
-            self.forbid("CONFIG_PACKAGE_luci-app-qmodem", "传统 / Next 前端互斥")
-            self.forbid("CONFIG_PACKAGE_luci-i18n-qmodem-zh-cn", "传统前端翻译不应编入 Next")
-            self.forbid("CONFIG_PACKAGE_qmodem-sipd", "qmodem-sipd 仅为 RECOMMENDS")
+        self.require("CONFIG_PACKAGE_luci-app-qmodem-next", "Next LuCI 前端")
+        self.require("CONFIG_PACKAGE_qmodem-smsd", "Next 短信守护进程")
+        self.require("CONFIG_PACKAGE_sms-forwarder-next", "Next 短信转发")
+        self.forbid("CONFIG_PACKAGE_luci-app-qmodem", "传统 / Next 前端互斥")
+        self.forbid("CONFIG_PACKAGE_luci-i18n-qmodem-zh-cn", "传统前端翻译不应编入 Next")
+        self.forbid("CONFIG_PACKAGE_qmodem-sipd", "qmodem-sipd 仅为 RECOMMENDS")
 
     def check_device(self):
         for symbol, value in self.actual.items():
@@ -194,7 +183,7 @@ class Checker:
                 self.errors.append(f"{symbol} 不应编入固件：所有方案禁用 Samba4")
         self.require("CONFIG_TARGET_MULTI_PROFILE", "按设备选择 profile 所必需")
 
-        if self.name in ("H5000M-qmodem", "H5000M-qmodem-next", "H5000M-modem-pro", "H5000M-mt5700", "H5000M-mt5700m"):
+        if self.name in ("H5000M-qmodem-next", "H5000M-modem-pro", "H5000M-mt5700"):
             self.require(
                 "CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_hiveton_h5000m",
                 "H5000M 设备 profile",
@@ -217,7 +206,7 @@ def main():
     parser = argparse.ArgumentParser(description="Validate defconfig result for this repository")
     parser.add_argument("--config", required=True, help="defconfig 之后的 .config")
     parser.add_argument("--requested", required=True, help="defconfig 之前合并出的 .config")
-    parser.add_argument("--variant", required=True, choices=["qmodem", "qmodem-next", "modem-pro", "mt5700", "mt5700m"])
+    parser.add_argument("--variant", required=True, choices=["qmodem-next", "modem-pro", "mt5700"])
     parser.add_argument("--name", required=True, help="配置名，如 H5000M-qmodem-next")
     args = parser.parse_args()
 
