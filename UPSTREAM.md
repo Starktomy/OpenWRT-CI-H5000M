@@ -23,7 +23,7 @@ Project-specific integration:
 - Build QModem Next, Modem Pro and MT5700 with their existing fan selections. No AP3000M or x86 build entries, Samba4 or new proxy stacks.
 - SDK builds on odd dates; open builds on even dates, at 05:00 Asia/Shanghai. Do not copy upstream's weekly build schedule.
 - Retain three complete development releases per driver/profile, and permanent stable copies in H5000M-OTA.
-- Keep existing firmware filenames so already-installed OTA clients continue to recognize new releases. The catalog, release retention and full build timestamps continue to use the existing contract; upstream architecture/date filename migration is intentionally not applied.
+- Both drivers publish from OpenWRT-CI-H5000M. Image names include the driver, modem profile and full local timestamp. Earlier clients need a manual first upgrade.
 - Allow configuration preservation only for the same driver and modem profile. Keep board, SHA256 and sysupgrade validation.
 - Keep SDK-specific mtwifi-cfg-ucode, BE5040 EEPROM fallback, serial console and HNAT adaptation.
 
