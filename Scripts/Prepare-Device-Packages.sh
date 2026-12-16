@@ -52,7 +52,7 @@ case "$WRT_VARIANT" in
 	mt5700)
 		MODEM_DIR="$BUILD_ROOT/package/luci-app-mt5700"
 		require_files "$MODEM_DIR" Makefile src/Makefile src/rust/Cargo.toml src/rust/Cargo.lock \
-			root/etc/init.d/at-webserver root/usr/share/rpcd/ucode/mt5700.uc \
+			root/etc/init.d/mt5700d root/usr/share/rpcd/ucode/mt5700.uc \
 			root/usr/share/luci/menu.d/luci-app-mt5700.json \
 			root/usr/share/rpcd/acl.d/luci-app-mt5700.json
 		record H5000M_MODEM_VERSION "LianXia233/luci-app-mt5700 $(version_of "$MODEM_DIR")"

@@ -17,7 +17,7 @@
 #
 #  【注意事项】
 #  - 文件编码必须为 UTF-8，行尾必须为 LF（CRLF 会导致部分加载环境失败）；
-#  - 配置项命名只能包含字母、数字与下划线，值不要加引号；
+#  - 配置项命名只能包含字母、数字与下划线，值可用单引号或双引号包裹；
 #  - 以 # 开头的行是注释，不会被加载；删除某行 = 使用脚本内置兜底默认值；
 #  - 本文件仅用于「显式默认值」，实际生效以工作流 inputs 优先、本文件次之、
 #    脚本兜底最末。
@@ -91,3 +91,6 @@ WIFI_COUNTRY=CN
 # 常用组合：CST-8 + Asia/Shanghai（北京时间）
 WRT_TIMEZONE=CST-8
 WRT_ZONENAME=Asia/Shanghai
+
+# 首次启动写入系统时间同步服务器；同方案保留配置升级后保留用户修改。
+NTP_SERVERS='ntp.tencent.com ntp.aliyun.com time.cloudflare.com'

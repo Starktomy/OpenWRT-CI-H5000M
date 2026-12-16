@@ -51,8 +51,8 @@ if [ "$WRT_VARIANT" = mt5700 ]; then
 		CARGO_TARGET_DIR="$BUILD_ROOT/.rust-build/mt5700/target" \
 			cargo build --locked --release --target aarch64-unknown-linux-musl
 	)
-	MODEM_BINARY="$BUILD_ROOT/.rust-build/mt5700/target/aarch64-unknown-linux-musl/release/at-webserver"
+	MODEM_BINARY="$BUILD_ROOT/.rust-build/mt5700/target/aarch64-unknown-linux-musl/release/mt5700d"
 	validate_binary "$MODEM_BINARY"
 	python3 "$SCRIPT_DIR/install_prebuilt.py" --package "$MODEM_DIR" --binary "$MODEM_BINARY" \
-		--install /usr/bin/at-webserver-rust
+		--install /usr/bin/mt5700d
 fi

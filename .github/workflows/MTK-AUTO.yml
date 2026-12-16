@@ -17,6 +17,11 @@ on:
         description: '手动追加插件包（多行请用换行隔开）'
         required: false
         type: string
+      TEST:
+        description: '只验证五套配置与插件，不编译或发布固件'
+        required: false
+        type: boolean
+        default: false
 
 permissions: write-all
 
@@ -57,4 +62,4 @@ jobs:
       WRT_SOURCE: ${{ matrix.SOURCE }}
 
       WRT_PACKAGE: ${{ inputs.PACKAGE }}
-      WRT_TEST: ${{ toJSON(false) }}
+      WRT_TEST: ${{ toJSON(inputs.TEST || false) }}

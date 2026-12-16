@@ -148,10 +148,11 @@ elif repo == 'Starktomy/OpenWRT-CI-H5000M' and (os.environ.get('WRT_INFO'), bran
 else:
     raise SystemExit('Unsupported firmware source: cannot assign Wi-Fi driver identity')
 value = {
-    'schema_version': 1, 'device': 'hiveton,h5000m', 'driver': driver,
+    'schema_version': 1, 'device': 'hiveton,h5000m', 'driver': driver, 'arch': 'aarch64',
     'variant': os.environ['WRT_CONFIG'].removeprefix('H5000M-'),
     'version': os.environ.get('WRT_DATE', ''), 'source_repo': os.environ.get('WRT_SOURCE', ''),
     'source_branch': branch, 'ci_repo': repo, 'ota_client_commit': os.environ.get('ONLINE_UPGRADE_HASH', ''),
+    'build_run_id': os.environ.get('GITHUB_RUN_ID', ''), 'build_run_attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''),
 }
 path = Path('files/usr/share/h5000m/firmware.json')
 path.parent.mkdir(parents=True, exist_ok=True)

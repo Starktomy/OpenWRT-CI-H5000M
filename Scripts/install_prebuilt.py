@@ -11,7 +11,7 @@ def main():
     parser.add_argument("--package", required=True, type=Path)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--install", required=True, choices=[
-        "/usr/sbin/h5000m-fancontrol", "/usr/bin/at-webserver-rust",
+        "/usr/sbin/h5000m-fancontrol", "/usr/bin/mt5700d",
     ])
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)

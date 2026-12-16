@@ -18,11 +18,12 @@ GCC 13 / LLVM 23 / noble PPA 参数集。主 apt 源仍由 runner 的 26.04
 """
 
 import pathlib
+import os
 import re
 import subprocess
 import sys
 
-PATH = pathlib.Path("/tmp/init_build_environment.sh")
+PATH = pathlib.Path(os.environ.get("H5000M_INIT_SCRIPT", "/tmp/init_build_environment.sh"))
 MARKER = "[CI] Ubuntu 26.04 compatibility"
 ASSIGN = 'VERSION_CODENAME="$(source /etc/os-release; echo "$VERSION_CODENAME")"'
 
@@ -31,6 +32,12 @@ if not PATH.is_file():
     sys.exit(1)
 
 text = PATH.read_text(encoding="utf-8")
+
+# 上游初始化脚本内部也会升级整个 runner；依赖安装已能按需更新包。
+# 在任何提前返回之前处理，兼容已打过代号补丁及未来原生支持 26.04 的脚本。
+text = re.sub(r"^([ \t]*)(apt full-upgrade -y[^\n]*)$",
+              r"\1# [CI] Skip optional runner full-upgrade: \2", text, flags=re.M)
+PATH.write_text(text, encoding="utf-8")
 
 if MARKER in text:
     print("patch-init-env: already applied")

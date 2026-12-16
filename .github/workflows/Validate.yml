@@ -1,0 +1,20 @@
+name: Validate CI
+on:
+  push:
+    branches: [main]
+    paths: [Config/**, Scripts/**, tests/**, .github/**]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check scripts
+        run: |
+          git diff --check
+          while IFS= read -r -d '' script; do bash -n "$script"; done < <(find Scripts .github/scripts -type f -name '*.sh' -print0)
+      - name: Test CI defaults, profiles, OTA identity and release retention
+        run: python3 -m unittest discover -s tests -v

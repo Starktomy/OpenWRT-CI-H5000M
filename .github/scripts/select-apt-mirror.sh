@@ -17,6 +17,8 @@
 #      官方源的真实 bulk 吞吐不会到这个量级）。
 set -uo pipefail
 
+APT_CONFIG_ROOT="${APT_CONFIG_ROOT:-/etc/apt}"
+
 CODENAME="$(
   . /etc/os-release 2>/dev/null || true
   printf '%s' "${VERSION_CODENAME:-resolute}"
@@ -29,6 +31,26 @@ CANDIDATES=(
   "http://azure.archive.ubuntu.com/ubuntu/"
   "https://security.ubuntu.com/ubuntu/"
   "https://mirrors.edge.kernel.org/ubuntu/"
+)
+
+# 测量 sources 中实际使用的源，覆盖 runner 的 EC2 区域地址。
+# mirrorlist 条目本身不是下载源，其候选从 apt-mirrors.txt 读取。
+while IFS= read -r url; do
+  [ -n "$url" ] || continue
+  url="${url%/}/"
+  if [[ ! " ${CANDIDATES[*]} " == *" $url "* ]]; then
+    CANDIDATES+=("$url")
+  fi
+done < <(
+  {
+    for source_file in "$APT_CONFIG_ROOT/sources.list" \
+        "$APT_CONFIG_ROOT"/sources.list.d/*.sources \
+        "$APT_CONFIG_ROOT"/sources.list.d/*.list; do
+      [ -f "$source_file" ] || continue
+      sed '/^[[:space:]]*#/d' "$source_file"
+    done
+    [ ! -f "$APT_CONFIG_ROOT/apt-mirrors.txt" ] || cat "$APT_CONFIG_ROOT/apt-mirrors.txt"
+  } | grep -oE 'https?://[^/[:space:]]+/ubuntu/?' | sort -u
 )
 
 # 单个 Range 分片的吞吐（字节/秒）。失败、非 2xx 或非数字一律 0。
@@ -96,15 +118,15 @@ echo "selected apt mirror: ${BEST_URL} (${BEST_SPEED} B/s)"
     [ "$u" = "$BEST_URL" ] && continue
     printf '%s\t%s\n' "$u" 'priority:9'
   done
-} | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+} | sudo tee "$APT_CONFIG_ROOT/apt-mirrors.txt" >/dev/null
 
 # apt-mirrors.txt 只覆盖走 mirrorlist 的条目，sources 里硬编码的 URI 一并替换。
 BASE="${BEST_URL%/}"
-for f in /etc/apt/sources.list \
-         /etc/apt/sources.list.d/*.sources \
-         /etc/apt/sources.list.d/*.list; do
+for f in "$APT_CONFIG_ROOT/sources.list" \
+         "$APT_CONFIG_ROOT"/sources.list.d/*.sources \
+         "$APT_CONFIG_ROOT"/sources.list.d/*.list; do
   [ -f "$f" ] || continue
   sudo sed -i -E \
-    "s#https?://(azure\.)?archive\.ubuntu\.com/ubuntu/?#${BASE}#g; s#https?://security\.ubuntu\.com/ubuntu/?#${BASE}#g" \
-    "$f" || true
+    "s#https?://([[:alnum:].-]+\.)?archive\.ubuntu\.com/ubuntu/?#${BASE}/#g; s#https?://security\.ubuntu\.com/ubuntu/?#${BASE}/#g" \
+    "$f"
 done

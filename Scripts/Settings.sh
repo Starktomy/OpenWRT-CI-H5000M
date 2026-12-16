@@ -2,6 +2,30 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
+fail() {
+	echo "::error::$*"
+	exit 1
+}
+
+warn() {
+	echo "::warning::$*"
+}
+
+# 源码替换必须校验「是否真的命中」：sed -i 匹配 0 处仍返回 0，
+# 静默失配会变成「编译全绿、固件里却是上游默认值」。
+sed_verify() {
+	local file="$1" expr="$2" desc="$3" before after
+	before="$(cksum < "$file")"
+	sed -i "$expr" "$file"
+	after="$(cksum < "$file")"
+	if [ "$before" = "$after" ]; then
+		warn "无线源码注入未命中（$desc）：$expr —— 已由 uci-defaults 兜底"
+		return 1
+	fi
+	echo "wifi sed hit: $desc"
+	return 0
+}
+
 #移除luci-app-attendedsysupgrade
 sed -i "/attendedsysupgrade/d" $(find ./feeds/luci/collections/ -type f -name "Makefile")
 #修改默认主题
@@ -11,81 +35,16 @@ sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" $(find ./feeds/luci/modules/luci-m
 #添加编译日期标识
 sed -i "s/(\(luciversion || ''\))/(\1) + (' \/ $WRT_MARK-$WRT_DATE')/g" $(find ./feeds/luci/modules/luci-mod-status/ -type f -name "10_system.js")
 
-WIFI_SH=$(find ./target/linux/mediatek/filogic/base-files/etc/uci-defaults/ -type f -name "*set-wireless.sh" 2>/dev/null)
-WIFI_UC="./package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc"
-MTWIFI_SH="./package/mtk/applications/mtwifi-cfg/files/mtwifi.sh"
-
-# 加密策略默认 psk-mixed（WPA/WPA2 混合，兼容新老终端）；
-# MTK 闭源驱动栈（mtwifi）的 UCI 加密值需追加 +ccmp 后缀
-WIFI_ENCRYPTION_UCI="${WIFI_ENCRYPTION:-psk-mixed}"
-[ -f "$MTWIFI_SH" ] && WIFI_ENCRYPTION_UCI="${WIFI_ENCRYPTION_UCI}+ccmp"
-
-if [ -f "$MTWIFI_SH" ]; then
-	# 修改 MTK 闭源 Wi-Fi 驱动栈的默认名称和密码
-	sed -i "s/ImmortalWrt-[[:alnum:].-]*/$WRT_SSID/g; s/encryption=none/encryption=$WIFI_ENCRYPTION_UCI/g" "$MTWIFI_SH"
-	# 先移除可能存在的默认 key 行，再在 encryption 行后追加配置密钥（保证唯一且生效）
-	sed -i "/set wireless.default_\${dev}.key=/d" "$MTWIFI_SH"
-	sed -i "/set wireless.default_\${dev}.encryption=/a\\					set wireless.default_\${dev}.key='$WRT_WORD'" "$MTWIFI_SH"
-elif [ -f "$WIFI_SH" ]; then
-	#修改WIFI名称
-	sed -i "s/BASE_SSID='.*'/BASE_SSID='$WRT_SSID'/g" $WIFI_SH
-	#修改WIFI密码
-	sed -i "s/BASE_WORD='.*'/BASE_WORD='$WRT_WORD'/g" $WIFI_SH
-elif [ -f "$WIFI_UC" ]; then
-	#修改WIFI名称
-	sed -i "s/ssid='.*'/ssid='$WRT_SSID'/g" $WIFI_UC
-	#修改WIFI加密方式
-	sed -i "s/encryption='none'/encryption='$WIFI_ENCRYPTION_UCI'/g" $WIFI_UC
-	#修改WIFI密码
-	sed -i "s/key='.*'/key='$WRT_WORD'/g" $WIFI_UC
-fi
-
-# ===== 出厂无线默认参数（国家 / 频宽 / 加密）=====
-# 由 Config/OWRT-DEFAULT.txt 驱动，生成首次启动脚本强制覆盖各驱动栈默认值，
-# 保证 2.4G / 5G 频宽、国家码与加密策略出参一致。
-# H5000M 使用 WiFi7，2.4G / 5G 的 htmode 均采用 EHT 前缀。
-WIFI_2G_HTMODE="EHT${WIFI_2G_WIDTH:-40}"
-WIFI_5G_HTMODE="EHT${WIFI_5G_WIDTH:-160}"
-
-WIFI_DEFAULTS_DIR="./files/etc/uci-defaults"
-mkdir -p "$WIFI_DEFAULTS_DIR"
-cat > "$WIFI_DEFAULTS_DIR/10-wifi-defaults" <<EOF
-#!/bin/sh
-# SPDX-License-Identifier: MIT
-# 出厂默认无线参数：构建时由 Scripts/Settings.sh 依据 Config/OWRT-DEFAULT.txt 生成
-WIFI_SSID='${WRT_SSID:-OWRT}'
-WIFI_KEY='${WRT_WORD:-12345678}'
-WIFI_ENCRYPTION='$WIFI_ENCRYPTION_UCI'
-WIFI_2G_WIDTH='$WIFI_2G_HTMODE'
-WIFI_5G_WIDTH='$WIFI_5G_HTMODE'
-WIFI_COUNTRY='${WIFI_COUNTRY:-CN}'
-
-[ -f /etc/config/wireless ] || exit 0
-
-for radio in radio0 radio1; do
-	case "\$(uci get wireless.\$radio.band 2>/dev/null)" in
-		2g) uci -q set wireless.\$radio.htmode="\$WIFI_2G_WIDTH" ;;
-		5g) uci -q set wireless.\$radio.htmode="\$WIFI_5G_WIDTH" ;;
-	esac
-	uci -q set wireless.\$radio.country="\$WIFI_COUNTRY"
-done
-for def in default_radio0 default_radio1; do
-	uci -q set wireless.\$def.ssid="\$WIFI_SSID"
-	uci -q set wireless.\$def.encryption="\$WIFI_ENCRYPTION"
-	uci -q set wireless.\$def.key="\$WIFI_KEY"
-done
-uci -q commit wireless 2>/dev/null
-exit 0
-EOF
-chmod +x "$WIFI_DEFAULTS_DIR/10-wifi-defaults"
-echo "wifi defaults injected: 2G=${WIFI_2G_HTMODE} 5G=${WIFI_5G_HTMODE} country=${WIFI_COUNTRY:-CN} encryption=${WIFI_ENCRYPTION_UCI}"
+# 上游的 mac80211.uc 已改用对象字面量；通过原生 preset 和首启 UCI 注入。
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+bash "$SCRIPT_DIR/Seed-Factory-Defaults.sh" || exit 1
 
 # ===== 在线升级插件：按机型生成出厂预设 =====
 # 必须在 make defconfig 之前执行：此刻 .config 已含 Config/GENERAL.txt 的
 # CONFIG_PACKAGE_luci-app-online-upgrade=y，脚本据此决定是否生成
 # ./files/etc/config/online-upgrade（覆盖包自带的 conffile）。
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-bash "$SCRIPT_DIR/OnlineUpgradePreset.sh"
+bash "$SCRIPT_DIR/OnlineUpgradePreset.sh" || exit 1
 
 CFG_FILE="./package/base-files/files/bin/config_generate"
 #修改默认IP地址
@@ -181,3 +140,6 @@ fi
 if [ -n "$WRT_PACKAGE" ]; then
 	echo -e "$WRT_PACKAGE" >> ./.config
 fi
+
+# 删除当前源码已不再提供的旧包请求，仍由严格 defconfig 校验其余配置。
+bash "$SCRIPT_DIR/Normalize-Source-Packages.sh"
