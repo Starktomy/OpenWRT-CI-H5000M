@@ -121,6 +121,13 @@ MARKER='/etc/wireless-factory-defaults'
 command -v uci >/dev/null 2>&1 || exit 0
 uci -q show wireless 2>/dev/null | grep -q '=wifi-device\$' || exit 1
 
+# 旧客户端没有种子标记，但保留配置刷写会恢复 keep_config=1。
+# 这条升级路径沿用用户配置；全新刷写的固件预设始终为 0。
+if [ "\$(uci -q get online-upgrade.settings.keep_config)" = '1' ]; then
+	printf '%s' "\$SIGNATURE" > "\$MARKER"
+	exit 0
+fi
+
 # 幂等：默认值未变则不覆盖，保留用户在 LuCI 里的修改；
 # 改了 Config/OWRT-DEFAULT.txt（签名变化）才重新种子。
 if [ -f "\$MARKER" ] && [ "\$(cat "\$MARKER" 2>/dev/null)" = "\$SIGNATURE" ]; then
@@ -176,6 +183,10 @@ TIMEZONE='${WRT_TIMEZONE:-CST-8}'
 ZONENAME='${WRT_ZONENAME:-Asia/Shanghai}'
 MARKER='/etc/ntp-factory-defaults'
 SIGNATURE="\$NTP_SERVERS|\$TIMEZONE|\$ZONENAME"
+if [ "\$(uci -q get online-upgrade.settings.keep_config)" = '1' ]; then
+	printf '%s' "\$SIGNATURE" > "\$MARKER"
+	exit 0
+fi
 [ ! -f "\$MARKER" ] || [ "\$(cat "\$MARKER")" != "\$SIGNATURE" ] || exit 0
 uci -q show system >/dev/null 2>&1 || exit 1
 uci -q get system.ntp >/dev/null 2>&1 || uci set system.ntp=timeserver

@@ -12,7 +12,7 @@ Applied changes:
 - Detect and measure actual APT sources, including regional EC2 mirrors; replace their URIs while retaining the existing HTTP, throughput and cache-spike checks.
 - Use the upstream FluxDown composite download action and checksum-verified rustup installer. Bound downloads and skip the optional full runner upgrade inside the environment initializer.
 - Update MT5700 backend and service paths to `mt5700d` (current upstream 2.2.0). Keep the existing static binary validation and prebuilt installation mechanism.
-- Generate Wi-Fi defaults through the source's native preset interface and a late first-boot UCI script. Enumerate existing radios/APs and keep STA interfaces intact. Preserve seed markers in sysupgrade backups so later upgrades keep user changes.
+- Generate Wi-Fi defaults through the source's native preset interface and a late first-boot UCI script. Enumerate existing radios/APs and keep STA interfaces intact. Preserve seed markers in sysupgrade backups so later upgrades keep user changes. Also honor the restored OTA keep_config flag when upgrading from older clients without markers, including when factory defaults change.
 - Seed NTP servers and Beijing timezone from Config/OWRT-DEFAULT.txt; retain later user changes. Parse defaults without shell evaluation and give explicit workflow inputs precedence.
 - Include architecture, workflow run ID and attempt in the immutable firmware identity.
 - Omit the legacy proto-bonding request only when the selected source no longer provides it. Keep kmod-bonding and strict checks for all remaining requested packages.

@@ -177,6 +177,19 @@ class FactoryDefaultsTests(unittest.TestCase):
         self.assertNotEqual(self.run_seed(UCI_TEST_FAIL_COMMIT="1").returncode, 0)
         self.assertFalse((self.root / "wireless.marker").exists())
 
+    def test_legacy_client_keep_upgrade_does_not_reset_user_defaults(self):
+        data = json.loads(self.state.read_text())
+        data["online-upgrade.settings.keep_config"] = "1"
+        self.state.write_text(json.dumps(data))
+        self.generate()
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual(self.run_seed("ntp").returncode, 0)
+        actual = json.loads(self.state.read_text())
+        self.assertEqual(actual["wireless.main_ap.ssid"], "Old")
+        self.assertEqual(actual["wireless.main_ap.key"], "old-password")
+        self.assertEqual(actual["system.ntp.server"], ["old.pool.ntp.org"])
+        self.assertTrue((self.root / "wireless.marker").is_file())
+
 
 class DefaultsParserTests(unittest.TestCase):
     def test_environment_overrides_and_no_shell_evaluation(self):
