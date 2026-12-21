@@ -9,6 +9,26 @@
   "entries": [
     {
       "ota_client_tree": "bc55760af31cfc4b937bb36d5f4e61dab50f8ddb",
+      "id": "development:mt76:mt5700:H5000M-mt5700-immortalwrt-master-26.12.21-12.05.00",
+      "device": "hiveton,h5000m",
+      "driver": "mt76",
+      "variant": "mt5700",
+      "channel": "development",
+      "version": "26.12.21-12.05.00",
+      "published_at": "2026-12-21T04:50:02Z",
+      "repo": "Starktomy/OpenWRT-CI-H5000M",
+      "tag": "H5000M-mt5700-immortalwrt-master-26.12.21-12.05.00",
+      "asset": "H5000M-mt76-mt5700-20261221-120500-sysupgrade.bin",
+      "size": 73226506,
+      "sha256": "6fd2c20c67974204a87c70a9b878769b31ec6e0fb07245eaf151b25650eff5e8",
+      "url": "https://github.com/Starktomy/OpenWRT-CI-H5000M/releases/download/H5000M-mt5700-immortalwrt-master-26.12.21-12.05.00/H5000M-mt76-mt5700-20261221-120500-sysupgrade.bin",
+      "release_url": "https://github.com/Starktomy/OpenWRT-CI-H5000M/releases/tag/H5000M-mt5700-immortalwrt-master-26.12.21-12.05.00",
+      "kernel": "6.18.67",
+      "fan": "LianXia233/luci-app-h5000m-fancontrol 3.2.0",
+      "ota_client_commit": "e59f59d6739d1990b6244d2ae02653a07961e75c"
+    },
+    {
+      "ota_client_tree": "bc55760af31cfc4b937bb36d5f4e61dab50f8ddb",
       "id": "development:mt76:qmodem-next:H5000M-qmodem-next-immortalwrt-master-26.12.21-12.03.56",
       "device": "hiveton,h5000m",
       "driver": "mt76",
@@ -334,26 +354,7 @@
       "kernel": "6.18.67",
       "fan": "FAN789/luci-app-h5000m-fancontrol 2.1.3",
       "ota_client_commit": "3ce7a35447a9c0dea65f52f2e11fc54f12aef778"
-    },
-    {
-      "id": "development:mt76:mt5700:H5000M-mt5700-immortalwrt-master-26.12.16-12.21.15",
-      "device": "hiveton,h5000m",
-      "driver": "mt76",
-      "variant": "mt5700",
-      "channel": "development",
-      "version": "26.12.16-12.21.15",
-      "published_at": "2026-12-16T07:53:01Z",
-      "repo": "Starktomy/OpenWRT-CI-H5000M",
-      "tag": "H5000M-mt5700-immortalwrt-master-26.12.16-12.21.15",
-      "asset": "H5000M-mt76-mt5700-20261216-122115-sysupgrade.bin",
-      "size": 72970506,
-      "sha256": "d1db72683ed1d0431c9bac48a073af536729c958a76608e99b9361a379a4f2b5",
-      "url": "https://github.com/Starktomy/OpenWRT-CI-H5000M/releases/download/H5000M-mt5700-immortalwrt-master-26.12.16-12.21.15/H5000M-mt76-mt5700-20261216-122115-sysupgrade.bin",
-      "release_url": "https://github.com/Starktomy/OpenWRT-CI-H5000M/releases/tag/H5000M-mt5700-immortalwrt-master-26.12.16-12.21.15",
-      "kernel": "6.18.67",
-      "fan": "LianXia233/luci-app-h5000m-fancontrol 3.2.0",
-      "ota_client_commit": "1eb56a3442d207ae41248e307a5de227b82039a5"
     }
   ],
-  "generated_at": "2026-12-21T04:43:52+00:00"
+  "generated_at": "2026-12-21T04:50:22+00:00"
 }
