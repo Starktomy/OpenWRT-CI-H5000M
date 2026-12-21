@@ -36,7 +36,7 @@ Hiveton H5000M / MT5700M 的统一固件目录、定制 OTA 客户端与稳定�
 
 固件仓库按 `(驱动, 模组方案)` 独立保留最近 **3 个完整发布**，六组共最多 18 个日常版本。开源只收录 ImmortalWrt master 的构建，SDK 只收录 chasey-dev 25.12-dev-wifi7 的构建。
 
-[Sync OTA Catalog](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/Catalog.yml) 在正式构建矩阵结束、稳定版晋升、清理旧版后自动运行，也支持手动执行，每天北京时间 12:37 补同步一次。设备目录直接发布到 `ota-data` 分支，内容变化时才提交。随后将同一份目录与下载页发布到 GitHub Pages。目录只收录已上传完整 sysupgrade、具备 SHA256 且来源一致的固件；未完成的上传和草稿不进入目录。GitHub Actions 排队可能导致同步延后。
+[Sync OTA Catalog](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/Catalog.yml) 在正式构建矩阵结束、稳定版晋升、清理旧版后自动运行，也支持手动执行，每天北京时间 12:37 补同步一次。设备目录直接发布到 `ota-data` 分支，内容变化时才提交。随后将同一份目录与下载页发布到 GitHub Pages。构建任务在两者发布成功后才清理超额日常版，删除前再次核对线上目录。目录只收录已上传完整 sysupgrade、具备 SHA256 且来源一致的固件；未完成的上传和草稿不进入目录。GitHub Actions 排队可能导致同步延后。
 
 稳定版长期保存在 **本仓库 Releases**，使用 `stable-驱动-方案-构建时间` 标签。固件文件会复制到这里，连同校验单和来源元数据独立保存；原 CI 版本被轮换后，稳定版仍可下载。不会自动把日常构建当成已实机验证的稳定版。
 

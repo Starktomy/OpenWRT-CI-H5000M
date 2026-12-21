@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ota/scripts"))
-from catalog import KEEP_COUNT, OTA_REPO, SOURCES, VARIANTS, parse_development
+from catalog import DEVICE, KEEP_COUNT, OTA_REPO, SOURCES, VARIANTS, parse_development
 
 SOURCE_DRIVERS = SOURCES[OTA_REPO]
 
@@ -102,6 +102,20 @@ def fetch_releases(repo, api=gh_api):
         page += 1
 
 
+def check_published(keep, deletions, catalog):
+    """构建失败或并发发布时，不能删除线上目录仍引用的版本。"""
+    if catalog.get("device") != DEVICE or catalog.get("schema_version") != 1:
+        raise ValueError("线上目录机型或格式无效，拒绝清理")
+    groups = {group for group, _ in deletions}
+    expected = {r["tag_name"] for key, r in keep if key in groups}
+    published = {e["tag"] for e in catalog["entries"]
+                 if e["channel"] == "development" and e["repo"] == OTA_REPO
+                 and (e["driver"], "H5000M-" + e["variant"]) in groups}
+    referenced = {e["tag"] for e in catalog["entries"]}
+    if expected != published or any(r["tag_name"] in referenced for _, r in deletions):
+        raise ValueError("线上目录与保留计划不一致，请先刷新 OTA 目录，拒绝清理")
+
+
 def apply_deletions(repo, deletions, api=gh_api):
     for key, release in deletions:
         # Release 删除失败时必须停止，不能继续删除它的 tag。
@@ -128,8 +142,13 @@ def main():
         for key, release in items:
             print(f"[{action}] {key[0]} / {key[1]}: {release['tag_name']}")
     print(f"保留 {len(keep)}，{'删除' if args.apply else '计划删除'} {len(delete)}，范围外/未完成 {len(ignored)}")
-    if args.apply:
-        if delete and os.environ.get("GITHUB_OUTPUT"):
+    if args.apply and delete:
+        live = subprocess.check_output([
+            "gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+            f"repos/{args.repo}/contents/catalog.json?ref=ota-data",
+        ], text=True)
+        check_published(keep, delete, json.loads(live))
+        if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 output.write("refresh=true\n")
         apply_deletions(args.repo, delete)

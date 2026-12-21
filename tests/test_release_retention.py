@@ -115,6 +115,19 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual([r["id"] for _, r in delete], [1])
         self.assertEqual(len(ignored), 4)
 
+    def test_live_catalog_must_have_rotated_before_deletion(self):
+        builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]
+        keep, delete, _ = retention.plan_releases(builds, CONFIGS)
+        entries = [retention.parse_development(retention.OTA_REPO, r) for r in builds]
+        catalog = {"device": retention.DEVICE, "schema_version": 1, "entries": entries[:3]}
+        with self.assertRaisesRegex(ValueError, "线上目录"):
+            retention.check_published(keep, delete, catalog)
+        catalog["entries"] = entries[1:]
+        retention.check_published(keep, delete, catalog)
+        catalog["entries"].append(entries[0])
+        with self.assertRaisesRegex(ValueError, "线上目录"):
+            retention.check_published(keep, delete, catalog)
+
     def test_invalid_metadata_aborts_before_any_delete(self):
         builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]
         builds[-1]["published_at"] = "invalid-date"

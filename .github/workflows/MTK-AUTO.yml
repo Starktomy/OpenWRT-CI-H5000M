@@ -66,3 +66,27 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/Catalog.yml
+
+  # 矩阵可能相差几十分钟。先发布设备目录和网页，再轮换本次构建涉及的组。
+  retention:
+    needs: [plan, catalog]
+    if: ${{ !cancelled() && needs.catalog.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-retention-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rotate published development builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRIVERS: ${{ join(fromJSON(needs.plan.outputs.matrix).driver, ',') }}
+          VARIANTS: ${{ join(fromJSON(needs.plan.outputs.matrix).variant, ',') }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$GITHUB_REPOSITORY" --apply)
+          if [[ "$DRIVERS" != *,* ]]; then args+=(--driver "$DRIVERS"); fi
+          if [[ "$VARIANTS" != *,* ]]; then args+=(--config "H5000M-$VARIANTS"); fi
+          python3 .github/scripts/release-retention.py "${args[@]}"
