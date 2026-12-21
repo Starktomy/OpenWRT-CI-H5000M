@@ -81,7 +81,7 @@ mkdir -p "$(dirname "$TARGET")"
 	printf "\toption proxy 'https://gh.acg2.mom/'\n"
 	printf "\toption expected_sha256 ''\n"
 	printf "\toption keep_config '0'\n"
-	printf "\toption plugin_repo 'Starktomy/H5000M-OTA'\n"
+	printf "\toption plugin_repo 'Starktomy/OpenWRT-CI-H5000M'\n"
 	printf "\toption dl_workers '6'\n"
 	printf "\toption dl_chunk_mb '4'\n"
 	printf "\toption dl_stall_sec '30'\n"
@@ -138,6 +138,7 @@ value = {
     'variant': os.environ['WRT_CONFIG'].removeprefix('H5000M-'),
     'version': os.environ.get('WRT_DATE', ''), 'source_repo': source,
     'source_branch': branch, 'source_commit': os.environ.get('WRT_HASH', ''), 'ci_repo': repo, 'ota_client_commit': os.environ.get('ONLINE_UPGRADE_HASH', ''),
+    'ota_client_tree': os.environ.get('ONLINE_UPGRADE_TREE', ''),
     'build_run_id': os.environ.get('GITHUB_RUN_ID', ''), 'build_run_attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''),
 }
 path = Path('files/usr/share/h5000m/firmware.json')

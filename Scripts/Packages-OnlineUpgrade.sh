@@ -7,62 +7,32 @@
 # 之后交叉编译 Rust 后端（见 WRT-CORE「Precompile online-upgrade Rust Backend」）。
 # 导入与预编译各自独立，WRT-CORE 中按顺序调用，失败点清晰可归因。
 #
-# 默认使用 H5000M-OTA 中固定维护的定制客户端子目录，统一版本目录与配置保留规则。
-# 不将整个 OTA 仓库当成 LuCI 软件包，也不让通用上游自升级覆盖策略。
-#
-# 用法（在 OpenWrt 源码树的 package/ 目录下执行）：
-#   $GITHUB_WORKSPACE/Scripts/Packages-OnlineUpgrade.sh
-#
-# 环境变量（可选）：
-#   ONLINE_UPGRADE_BRANCH   上游分支，默认 main
-#   ONLINE_UPGRADE_REPO     包来源仓库，默认 Starktomy/H5000M-OTA
-#   ONLINE_UPGRADE_SUBDIR   包所在子目录，默认 package/luci-app-online-upgrade
-
+# 在 OpenWrt 源码树的 package/ 目录下执行，只导入同一次检出的客户端。
 set -euo pipefail
-
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 PKG_NAME=luci-app-online-upgrade
-PKG_REPO="${ONLINE_UPGRADE_REPO:-Starktomy/H5000M-OTA}"
-PKG_SUBDIR="${ONLINE_UPGRADE_SUBDIR-package/luci-app-online-upgrade}"
-PKG_BRANCH="${ONLINE_UPGRADE_BRANCH:-main}"
-
-# clone 到临时目录再搬移，避免与目标包目录同名互相覆盖
-REPO_DIR=".${PKG_NAME}-upstream"
-
-echo "==> 拉取 ${PKG_NAME}（${PKG_REPO}@${PKG_BRANCH}）"
-
-# 幂等：重复执行先清干净，避免旧版本文件残留造成包内容混杂
-rm -rf "./${PKG_NAME}" "./${REPO_DIR}"
-
-# 托管 runner 在境外，直连为主；本机（国内网络）直连不稳时走加速镜像。
-# 镜像只用于拉取，不涉及任何凭据。
-if ! git clone --depth=1 --single-branch --branch "${PKG_BRANCH}" \
-	"https://github.com/${PKG_REPO}.git" "./${REPO_DIR}" 2>/dev/null; then
-	echo "::warning::直连 clone 失败，改用加速镜像重试"
-	git clone --depth=1 --single-branch --branch "${PKG_BRANCH}" \
-		"https://gh.acg2.mom/https://github.com/${PKG_REPO}.git" "./${REPO_DIR}"
+PKG_SUBDIR="ota/package/$PKG_NAME"
+OTA_CLIENT_HASH="$(git -C "$ROOT" rev-parse HEAD)"
+OTA_CLIENT_TREE="$(git -C "$ROOT" rev-parse "$OTA_CLIENT_HASH:$PKG_SUBDIR")"
+echo "==> OTA 客户端 $OTA_CLIENT_HASH / $OTA_CLIENT_TREE"
+if [[ "$(pwd -P)" == "$ROOT/ota/package" ]]; then
+    echo "::error::请在 OpenWrt 的 package 目录运行，不能覆盖客户端源码"
+    exit 1
 fi
-
-OTA_CLIENT_HASH="$(git -C "./${REPO_DIR}" rev-parse HEAD)"
-echo "==> H5000M OTA 客户端来源：${PKG_REPO}@${OTA_CLIENT_HASH}"
-if [ -n "${GITHUB_ENV:-}" ]; then
-    echo "ONLINE_UPGRADE_HASH=${OTA_CLIENT_HASH}" >> "$GITHUB_ENV"
-fi
-
-# 克隆后只导入包子目录；空 SUBDIR 可用于兼容“包即仓库根”的布局。
-case "$PKG_SUBDIR" in
-    /*|*..*) echo "::error::ONLINE_UPGRADE_SUBDIR 必须是仓库内相对路径"; exit 1 ;;
-esac
-PKG_SOURCE="./${REPO_DIR}${PKG_SUBDIR:+/$PKG_SUBDIR}"
-[ -f "$PKG_SOURCE/Makefile" ] && [ -f "$PKG_SOURCE/rust/src/h5000m.rs" ] || {
-    echo "::error::${PKG_SOURCE} 缺少 H5000M 定制 OTA 包及升级策略后端"
+STAGING="$(mktemp -d "./.$PKG_NAME.XXXXXXXX")"
+trap 'rm -rf -- "$STAGING"' EXIT
+git -C "$ROOT" archive "$OTA_CLIENT_TREE" | tar -xf - -C "$STAGING"
+[[ -f "$STAGING/Makefile" && -f "$STAGING/rust/src/h5000m.rs" ]] || {
+    echo "::error::缺少 H5000M 定制 OTA 包或升级策略后端"
     exit 1
 }
-if [ -n "$PKG_SUBDIR" ]; then
-    mv "$PKG_SOURCE" "./${PKG_NAME}"
-    rm -rf "./${REPO_DIR}"
-else
-    rm -rf "./${REPO_DIR}/.git" "./${REPO_DIR}/.github"
-    mv "./${REPO_DIR}" "./${PKG_NAME}"
+rm -rf -- "./$PKG_NAME"
+mv "$STAGING" "./$PKG_NAME"
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+    {
+        echo "ONLINE_UPGRADE_HASH=$OTA_CLIENT_HASH"
+        echo "ONLINE_UPGRADE_TREE=$OTA_CLIENT_TREE"
+    } >> "$GITHUB_ENV"
 fi
 
 # ===== 行尾归一化：CRLF → LF =====

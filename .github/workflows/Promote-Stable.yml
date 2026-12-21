@@ -1,0 +1,38 @@
+name: Promote Stable Firmware
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: '完整构建标签（H5000M-方案-源码-构建时间）'
+        type: string
+        required: true
+      notes:
+        description: '实机验证结果与稳定版说明'
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: ota-stable-promotion
+  cancel-in-progress: false
+jobs:
+  promote:
+    permissions:
+      contents: write
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify and copy firmware into a permanent OTA Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: Starktomy/OpenWRT-CI-H5000M
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: python3 ota/scripts/promote.py --source-repo "$SOURCE_REPO" --source-tag "$SOURCE_TAG" --notes "$RELEASE_NOTES"
+  catalog:
+    needs: promote
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/Catalog.yml

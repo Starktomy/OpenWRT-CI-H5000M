@@ -15,7 +15,7 @@ class OtaPresetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             env = dict(os.environ, WRT_CONFIG="H5000M-" + name, WRT_DRIVER=driver,
                        WRT_SOURCE=source, WRT_INFO=source.split("/")[0], WRT_BRANCH=branch,
-                       WRT_DATE="26.11.16-20.00.00")
+                       WRT_DATE="26.11.16-20.00.00", ONLINE_UPGRADE_HASH="a"*40, ONLINE_UPGRADE_TREE="b"*40)
             result = subprocess.run(["bash", str(SCRIPT)], cwd=directory, env=env, capture_output=True, text=True)
             path = Path(directory) / "files/usr/share/h5000m/firmware.json"
             self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
@@ -26,9 +26,11 @@ class OtaPresetTests(unittest.TestCase):
                 self.assertEqual(identity["ci_repo"], "Starktomy/OpenWRT-CI-H5000M")
                 self.assertEqual(identity["source_repo"], source)
                 self.assertEqual(identity["device"], "hiveton,h5000m")
+                self.assertEqual(identity["ota_client_commit"], "a"*40)
+                self.assertEqual(identity["ota_client_tree"], "b"*40)
                 uci = (Path(directory) / "files/etc/config/online-upgrade").read_text()
                 self.assertIn("option keep_config '0'", uci)
-                self.assertIn("option plugin_repo 'Starktomy/H5000M-OTA'", uci)
+                self.assertIn("option plugin_repo 'Starktomy/OpenWRT-CI-H5000M'", uci)
                 self.assertIn(f"^H5000M-{driver}-{name}-", uci)
 
     def test_all_six_profiles(self):

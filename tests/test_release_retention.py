@@ -16,12 +16,16 @@ CONFIGS = ["H5000M-" + variant for variant in ("qmodem-next", "modem-pro", "mt57
 def release(release_id, config, source="immortalwrt-master", day=1, **extra):
     driver = retention.SOURCE_DRIVERS.get(source, "mt76")
     prefix = f"H5000M-{driver}-{config.removeprefix('H5000M-')}"
+    tag = f"{config}-{source}-26.11.{day:02d}-08.00.00"
+    name = f"{prefix}-202611{day:02d}-080000-sysupgrade.bin"
     return {
         "id": release_id,
-        "tag_name": f"{config}-{source}-26.11.{day:02d}-08.00.00",
+        "tag_name": tag,
         "published_at": f"2026-11-{day:02d}T00:00:00Z",
         "draft": False,
-        "assets": [{"name": f"{prefix}-202611{day:02d}-080000-sysupgrade.bin", "size": 80000000, "state": "uploaded"}],
+        "body": f"{'a' * 64}  {name}\n",
+        "assets": [{"name": name, "size": 80000000, "state": "uploaded", "digest": "sha256:" + "a" * 64,
+                    "browser_download_url": f"https://github.com/{retention.OTA_REPO}/releases/download/{tag}/{name}"}],
         **extra,
     }
 
@@ -90,6 +94,18 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(len(keep), 3)
         self.assertEqual(delete, [])
         self.assertEqual(ignored, skipped)
+
+    def test_ineligible_images_cannot_evict_valid_releases(self):
+        builds = [release(i, CONFIGS[0], day=i, prerelease=True) for i in range(1, 4)]
+        skip = [release(4, CONFIGS[0], day=4, body=""),
+                release(5, CONFIGS[0], day=5),
+                release(6, CONFIGS[0], day=6, tag_name="stable-mt76-qmodem-next-26.11.06-08.00.00")]
+        skip[1]["assets"][0]["size"] = 128
+        keep, delete, ignored = retention.plan_releases(builds + skip, CONFIGS)
+        self.assertEqual((len(keep), delete, ignored), (3, [], skip))
+        builds[0]["assets"][0]["digest"] = "sha256:" + "b" * 64
+        with self.assertRaisesRegex(ValueError, "digest"):
+            retention.plan_releases(builds, CONFIGS)
 
     def test_publish_fourth_evicts_only_oldest_in_current_profile(self):
         builds = [release(i, CONFIGS[0], day=i) for i in range(1, 5)]

@@ -1,0 +1,37 @@
+name: Validate OTA
+on:
+  push:
+    branches: [main]
+    paths: [ota/**, .github/workflows/Validate-OTA.yml, .github/workflows/Promote-Stable.yml, .github/workflows/Catalog.yml]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: ota
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Catalog and upgrade policy tests
+        run: |
+          python3 -m unittest discover -s tests -p 'test_catalog.py' -v
+          bash -n scripts/publish-catalog.sh
+          node --check web/app.js
+          node --test tests/test_frontend.cjs
+          node --check package/luci-app-online-upgrade/root/www/luci-static/resources/online-upgrade/app.js
+          python3 scripts/check_package.py
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ota/package/luci-app-online-upgrade/rust
+      - name: Rust backend regression tests
+        working-directory: ota/package/luci-app-online-upgrade/rust
+        run: cargo test --locked
+      - name: Browser policy regression tests
+        run: python3 tests/browser_policy.py

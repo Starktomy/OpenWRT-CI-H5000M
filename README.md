@@ -1,6 +1,6 @@
 # H5000M 固件
 
-[选择固件与下载](https://starktomy.github.io/H5000M-OTA/) · [构建固件](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/MTK-AUTO.yml) · [开发版 Releases](https://github.com/Starktomy/OpenWRT-CI-H5000M/releases) · [稳定版与 OTA 客户端](https://github.com/Starktomy/H5000M-OTA)
+[选择固件与下载](https://starktomy.github.io/OpenWRT-CI-H5000M/) · [构建固件](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/MTK-AUTO.yml) · [全部 Releases](https://github.com/Starktomy/OpenWRT-CI-H5000M/releases) · [OTA 客户端与升级规则](ota/README.md)
 
 本仓库为 Hiveton H5000M（MT7987A + MT7992）构建开源和厂商 SDK 两类完整镜像。两者共用设备配置、USB 支持、模组方案和出厂设置，分别编译内核、网口和无线驱动。
 
@@ -30,9 +30,11 @@ H5000M-mt76-qmodem-next-20261216-050000-sysupgrade.bin
 H5000M-mt_wifi7-modem-pro-20261217-050000-sysupgrade.bin
 ```
 
-开发版按驱动和方案分别保留最近 3 个完整发布，共六组、最多 18 个新格式日常版本。旧格式历史发布留在原位置。实机验收后可在 [H5000M-OTA](https://github.com/Starktomy/H5000M-OTA) 手动复制到稳定版，稳定副本长期保留。
+开发版按驱动和方案分别保留最近 3 个完整发布，共六组、最多 18 个新格式日常版本。旧格式历史发布留在原位置。新日常版标为 Pre-release。实机验收后可运行 [Promote Stable Firmware](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/Promote-Stable.yml) 生成长期保留的独立稳定副本。
 
-旧客户端首次迁移请手动下载新格式镜像，核对 SHA256 后在系统刷写页面取消保留配置。之后在设备 OTA 页面选择驱动、方案、发布通道和版本。仅同驱动同方案允许主动勾选保留配置，跨组或身份未知必须清空。切换驱动需要刷写完整固件。
+构建结束、稳定版发布和清理旧版后自动刷新 [OTA 目录](https://raw.githubusercontent.com/Starktomy/OpenWRT-CI-H5000M/ota-data/catalog.json)。设备读取 `ota-data` 分支，下载页同步发布相同的目录。请按驱动和方案选版本，GitHub Latest 无法代表六组固件。
+
+使用旧目录的统一客户端可在迁移镜像仍可下载时直接选带新版目录的固件。旧目录失效或客户端不支持时，从下载页手动下载对应的 sysupgrade 镜像，核对 SHA256 后取消保留配置刷入。升级后在设备 OTA 页面选择驱动、方案、发布通道和版本。仅同驱动同方案允许主动勾选保留配置，跨组或身份未知必须清空。切换驱动需要刷写完整固件。
 
 ## 使用 CI
 
@@ -62,4 +64,4 @@ python3 Scripts/fetch_sdk_test_sources.py --output "$sdk_test_dir"
 H5000M_SDK_SOURCE="$sdk_test_dir" python3 -m unittest discover -s tests -v
 ```
 
-构建框架参考 [VIKINGYFY/OpenWRT-CI](https://github.com/VIKINGYFY/OpenWRT-CI) 和 [CloseWRT-CI](https://github.com/VIKINGYFY/CloseWRT-CI)。风扇插件分别来自 [LianXia233](https://github.com/LianXia233/luci-app-h5000m-fancontrol) 和 [FAN789](https://github.com/FAN789/luci-app-h5000m-fancontrol)。参阅[上游同步记录](UPSTREAM.md)与[项目许可](LICENSE)。外部组件保留各自的许可。
+构建框架参考 [VIKINGYFY/OpenWRT-CI](https://github.com/VIKINGYFY/OpenWRT-CI) 和 [CloseWRT-CI](https://github.com/VIKINGYFY/CloseWRT-CI)。风扇插件分别来自 [LianXia233](https://github.com/LianXia233/luci-app-h5000m-fancontrol) 和 [FAN789](https://github.com/FAN789/luci-app-h5000m-fancontrol)。参阅[上游同步记录](UPSTREAM.md)与 [CI 许可](LICENSE)。OTA 组件遵循 [GPL](ota/LICENSE)，来源见 [NOTICE](ota/NOTICE)。外部组件保留各自的许可。

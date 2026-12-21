@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
 
-permissions: write-all
+permissions: {}
 
 concurrency:
   group: release-retention-${{ github.repository }}
@@ -23,6 +23,11 @@ concurrency:
 
 jobs:
   auto_clean:
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      refresh: ${{ steps.retain.outputs.refresh }}
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout Release Retention
@@ -30,6 +35,7 @@ jobs:
         with:
           sparse-checkout: |
             Config
+            ota/scripts
             .github/scripts
             tests
 
@@ -37,6 +43,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_release_retention.py -v
 
       - name: Retain Latest 3 Releases per Driver and Profile
+        id: retain
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || false }}
@@ -71,3 +78,12 @@ jobs:
           done
 
           echo "=== Workflow cleanup done ==="
+
+  catalog:
+    needs: auto_clean
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.auto_clean.outputs.refresh == 'true' }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/Catalog.yml

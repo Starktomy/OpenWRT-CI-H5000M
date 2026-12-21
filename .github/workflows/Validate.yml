@@ -2,7 +2,7 @@ name: Validate CI
 on:
   push:
     branches: [main]
-    paths: [Config/**, Scripts/**, tests/**, .github/**]
+    paths: [Config/**, Scripts/**, tests/**, ota/scripts/catalog.py, .github/**]
   pull_request:
   workflow_dispatch:
 permissions:

@@ -57,3 +57,12 @@ jobs:
       WRT_CONFIG: H5000M-${{ matrix.variant }}
       WRT_PACKAGE: ${{ inputs.PACKAGE }}
       WRT_TEST: ${{ toJSON(inputs.TEST || false) }}
+
+  catalog:
+    needs: build
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.build.result != 'skipped' && !inputs.TEST }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/Catalog.yml

@@ -5,7 +5,7 @@ Reference snapshots:
 - LianXia233/OpenWRT-CI-H5000M: `315ca12fdbede809e34a6fbfe33c2b9cd71e3fe8`.
 - LianXia233/H5000M-CI-Qmodem: `c06a63cf8d64d9686c5af5b2b9dec889bd5a59a4`.
 - LianXia233/OpenWRT-CI: `63c97070aa681c04c6b90be980927723ae1001ae`.
-- OTA client: upstream 2.6.17, maintained in Starktomy/H5000M-OTA.
+- OTA client: upstream 2.6.17, maintained in `ota/package/luci-app-online-upgrade` (see [NOTICE](ota/NOTICE)).
 
 Applied changes:
 
@@ -22,7 +22,7 @@ Project-specific integration:
 
 - Build QModem Next, Modem Pro and MT5700 with their existing fan selections. No AP3000M or x86 build entries, Samba4 or new proxy stacks.
 - SDK builds on odd dates; open builds on even dates, at 05:00 Asia/Shanghai. Do not copy upstream's weekly build schedule.
-- Retain three complete development releases per driver/profile, and permanent stable copies in H5000M-OTA.
+- Retain three complete development releases per driver/profile, and permanent stable copies under separate `stable-*` tags in this repository.
 - Both drivers publish from OpenWRT-CI-H5000M. Image names include the driver, modem profile and full local timestamp. Earlier clients need a manual first upgrade.
 - Allow configuration preservation only for the same driver and modem profile. Keep board, SHA256 and sysupgrade validation.
 - Keep SDK-specific mtwifi-cfg-ucode, BE5040 EEPROM fallback, serial console and HNAT adaptation.

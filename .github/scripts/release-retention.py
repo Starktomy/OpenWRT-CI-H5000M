@@ -14,11 +14,10 @@ import sys
 from urllib.parse import quote
 
 
-KEEP_COUNT = 3
-SOURCE_DRIVERS = {
-    "immortalwrt-master": "mt76",
-    "chasey-dev-25.12-dev-wifi7": "mt_wifi7",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ota/scripts"))
+from catalog import KEEP_COUNT, OTA_REPO, SOURCES, VARIANTS, parse_development
+
+SOURCE_DRIVERS = SOURCES[OTA_REPO]
 
 
 def load_configs(directory):
@@ -27,40 +26,21 @@ def load_configs(directory):
         r"^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_hiveton_h5000m=y$", board.read_text(), re.M
     ):
         raise ValueError(f"{directory} 中没有 H5000M 设备配置，拒绝清理")
-    variants = ("qmodem-next", "modem-pro", "mt5700")
-    if not all((directory / f"{variant.upper()}.txt").is_file() for variant in variants):
+    if not all((directory / f"{variant.upper()}.txt").is_file() for variant in VARIANTS):
         raise ValueError("缺少 H5000M 方案文件，拒绝清理")
-    return [f"H5000M-{variant}" for variant in variants]
+    return [f"H5000M-{variant}" for variant in VARIANTS]
 
 
 def classify(release, configs):
     """未知标签、草稿及尚未上传完整镜像的 Release 均不进入清理计划。"""
-    if release.get("draft"):
-        return None
-    tag = release.get("tag_name", "")
-    for config in sorted(configs, key=len, reverse=True):
-        match = re.fullmatch(
-            re.escape(config) + r"-(.+)-(\d{2}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2})",
-            tag,
-        )
-        if not match:
-            continue
-        driver = SOURCE_DRIVERS.get(match[1])
-        if driver is None:
-            continue
-        try:
-            stamp = datetime.strptime(match[2], "%y.%m.%d-%H.%M.%S").strftime("%Y%m%d-%H%M%S")
-        except ValueError:
-            return None
-        expected = f"H5000M-{driver}-{config.removeprefix('H5000M-')}-{stamp}-sysupgrade.bin"
-        if not any(
-            asset.get("state") == "uploaded"
-            and isinstance(asset.get("size"), int) and asset["size"] > 0
-            and asset.get("name") == expected
-            for asset in release.get("assets", [])
-        ):
-            return None
-        return driver, config
+    try:
+        item = parse_development(OTA_REPO, release)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"{release.get('tag_name')}: Release 元数据无效，拒绝清理 ({error})") from error
+    if item:
+        config = "H5000M-" + item["variant"]
+        if config in configs:
+            return item["driver"], config
     return None
 
 
@@ -74,7 +54,7 @@ def publication_key(release):
             raise ValueError("Release ID 非法")
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"{release.get('tag_name')}: Release 元数据无效，拒绝清理") from error
-    return published, release_id
+    return published, release["tag_name"]
 
 
 def plan_releases(releases, configs, only_config=None, only_driver=None):
@@ -149,6 +129,9 @@ def main():
             print(f"[{action}] {key[0]} / {key[1]}: {release['tag_name']}")
     print(f"保留 {len(keep)}，{'删除' if args.apply else '计划删除'} {len(delete)}，范围外/未完成 {len(ignored)}")
     if args.apply:
+        if delete and os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                output.write("refresh=true\n")
         apply_deletions(args.repo, delete)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
