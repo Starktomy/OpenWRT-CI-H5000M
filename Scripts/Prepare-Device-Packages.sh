@@ -35,6 +35,19 @@ require_files "$FAN_DIR" Makefile root/etc/config/h5000m_fancontrol \
 if [ "$H5000M_RUST_FAN" = 1 ]; then
 	require_files "$FAN_DIR" src/Makefile src/Cargo.toml src/Cargo.lock \
 		root/etc/uci-defaults/91-h5000m-fancontrol-v3
+	# LuCI 视图名可能包含版本号，按菜单声明检查实际安装资源。
+	python3 - "$FAN_DIR" <<'PY'
+import json
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+menu = root / "root/usr/share/luci/menu.d/luci-app-h5000m-fancontrol.json"
+action = json.loads(menu.read_text())["admin/system/h5000m_fancontrol"]["action"]
+view = root / "htdocs/luci-static/resources/view" / (action["path"] + ".js")
+if action["type"] != "view" or not view.is_file():
+    raise SystemExit(f"缺少风扇菜单对应的 LuCI 视图 {view}")
+print("Fan control view:", view.name)
+PY
 	# QModem Next 读取既有 /tmp/cache_* 温度；不连接 MT5700 专用 RPC。
 	if [ "$WRT_VARIANT" = qmodem-next ] && ! grep -q 'H5000M_FAN_MT5700M_RPC_PORT=0' "$FAN_DIR/root/etc/init.d/h5000m-fancontrol"; then
 		sed -i '/procd_set_param command \/usr\/sbin\/h5000m-fancontrol daemon/a\	procd_set_param env H5000M_FAN_MT5700M_RPC_PORT=0' \

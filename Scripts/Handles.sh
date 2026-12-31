@@ -11,7 +11,9 @@ fi
 #预置HomeProxy数据
 # viking feed（VIKINGYFY/packages）克隆为 ./packages/，homeproxy 位于其下
 # ./packages/luci-app-homeproxy，深度为 2，故查找深度需覆盖两级目录
-HP_DIR="$(find "$PKG_PATH" -maxdepth 2 -type d -name '*homeproxy*' -print -quit)"
+HP_DIR="$PKG_PATH/packages/luci-app-homeproxy"
+# HomeProxy 的生成器、协议渲染和订阅解析器必须来自同一次检出。
+python3 "$(dirname "${BASH_SOURCE[0]}")/check_homeproxy.py" "$HP_DIR/root/etc/homeproxy/scripts" || exit 1
 if [ -n "$HP_DIR" ]; then
 	echo " "
 
@@ -198,47 +200,6 @@ if [ -n "$HP_DIR" ]; then
 		echo "homeproxy data has been updated!"
 	else
 		echo "homeproxy resource preset completed with errors; continuing other handlers!"
-	fi
-fi
-
-#修复homeproxy ucode兼容性问题
-# update_subscriptions.uc: luci.sys.init_action不存在 → system()调用
-# generate_client.uc: math.isnan不存在 → type() === 'double'
-HP_SCRIPTS="$HP_DIR/root/etc/homeproxy/scripts"
-HP_FIXES="$GITHUB_WORKSPACE/Scripts/homeproxy"
-if [ -n "$HP_DIR" ] && [ -d "$HP_SCRIPTS" ] && [ -d "$HP_FIXES" ]; then
-	echo " "
-	if cp -f "$HP_FIXES/update_subscriptions.uc" "$HP_SCRIPTS/" && \
-	   cp -f "$HP_FIXES/generate_client.uc" "$HP_SCRIPTS/"; then
-		echo "homeproxy ucode compatibility fixes applied!"
-	else
-		echo "homeproxy ucode fix failed; continuing!"
-	fi
-fi
-
-#生成器依赖 homeproxy.uc 的 hasForceProxyRules 导出
-# 覆盖版 generate_client.uc 会 import 该符号，而 viking 源未导出，ucode 直接报
-# Syntax error: Module .../homeproxy.uc does not export 'hasForceProxyRules'
-if [ -n "$HP_DIR" ] && [ -d "$HP_SCRIPTS" ] && \
-   grep -q 'hasForceProxyRules' "$HP_SCRIPTS/generate_client.uc" 2>/dev/null && \
-   ! grep -q 'export function hasForceProxyRules' "$HP_SCRIPTS/homeproxy.uc" 2>/dev/null; then
-	echo " "
-	cat >> "$HP_SCRIPTS/homeproxy.uc" <<'HP_FORCE_PATCH'
-
-/* A non-empty proxy list pins those domains to the main outbound, so
- * bypass_mainland_china mode must not take the fast path (geoip-cn address
- * set exclusion) - otherwise the direct rules would capture them first. */
-export function hasForceProxyRules(uci, config, proxy_domain_list) {
-	if (length(proxy_domain_list))
-		return true;
-
-	return length(normalizeDomainList(readfile(`${HP_DIR}/resources/proxy_list.txt`))) > 0;
-};
-HP_FORCE_PATCH
-	if grep -q 'export function hasForceProxyRules' "$HP_SCRIPTS/homeproxy.uc"; then
-		echo "homeproxy hasForceProxyRules export restored!"
-	else
-		echo "homeproxy hasForceProxyRules patch failed; continuing!"
 	fi
 fi
 

@@ -30,11 +30,11 @@ H5000M-mt76-qmodem-next-20261216-050000-sysupgrade.bin
 H5000M-mt_wifi7-modem-pro-20261217-050000-sysupgrade.bin
 ```
 
-开发版按驱动和方案分别保留最近 3 个完整发布，共六组、最多 18 个新格式日常版本。旧格式历史发布留在原位置。新日常版标为 Pre-release。实机验收后可运行 [Promote Stable Firmware](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/Promote-Stable.yml) 生成长期保留的独立稳定副本。
+开发版按驱动和方案分别保留最近 3 个完整发布，共六组、最多 18 个新格式日常版本。固件历史从 2026 年 12 月 31 日修复 HomeProxy 后的首批六份镜像开始。新日常版标为 Pre-release。实机验收后可运行 [Promote Stable Firmware](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/Promote-Stable.yml) 生成长期保留的独立稳定副本。
 
 构建结束、稳定版发布和清理旧版后自动刷新 [OTA 目录](https://raw.githubusercontent.com/Starktomy/OpenWRT-CI-H5000M/ota-data/catalog.json)。设备读取 `ota-data` 分支，下载页同步发布相同的目录。请按驱动和方案选版本，GitHub Latest 无法代表六组固件。
 
-使用旧目录的统一客户端可在迁移镜像仍可下载时直接选带新版目录的固件。旧目录失效或客户端不支持时，从下载页手动下载对应的 sysupgrade 镜像，核对 SHA256 后取消保留配置刷入。升级后在设备 OTA 页面选择驱动、方案、发布通道和版本。仅同驱动同方案允许主动勾选保留配置，跨组或身份未知必须清空。切换驱动需要刷写完整固件。
+还在使用已归档的 H5000M-OTA 目录时，请从下载页手动下载对应的 sysupgrade 镜像，核对 SHA256 后取消保留配置刷入。升级后在设备 OTA 页面选择驱动、方案、发布通道和版本。仅同驱动同方案允许主动勾选保留配置，跨组或身份未知必须清空。切换驱动需要刷写完整固件。
 
 ## 使用 CI
 

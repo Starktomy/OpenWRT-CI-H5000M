@@ -30,7 +30,7 @@ Hiveton H5000M / MT5700M 的统一固件目录、定制 OTA 客户端与稳定�
 
 文件名按设备、驱动、方案和北京时间区分。例如 `H5000M-mt76-qmodem-next-20261216-050000-sysupgrade.bin` 和 `H5000M-mt_wifi7-qmodem-next-20261216-050000-sysupgrade.bin`。发布标签继续包含源码及分支。目录和客户端都检查标签、文件名和时间是否匹配。
 
-使用旧目录的统一客户端可在迁移镜像仍在线时选择新版日常构建。升级到带新版目录的固件后，设备从本仓库的 `ota-data` 分支读取新版本。旧目录停止更新，镜像被轮换后请从下载页手动升级。
+设备从本仓库的 `ota-data` 分支读取新版本。指向旧仓库的客户端请从下载页手动刷入新固件并取消保留配置。
 
 ## 发布与保留
 
@@ -56,13 +56,13 @@ Hiveton H5000M / MT5700M 的统一固件目录、定制 OTA 客户端与稳定�
 | `mt5700` | luci-app-mt5700 | LianXia233 新版 Rust 风扇 |
 
 
-原经典 QModem 用户可切换到 Next，原 MT5700M 用户可切换到 MT5700。两种迁移都属于跨方案升级，必须清空配置。历史 Release 仍可从原仓库查看。开源 Pro 和 MT5700 从 owrt 首次迁移到 master 时建议清空配置。
+原经典 QModem 用户可切换到 Next，原 MT5700M 用户可切换到 MT5700。两种迁移都属于跨方案升级，必须清空配置。开源 Pro 和 MT5700 从 owrt 首次迁移到 master 时建议清空配置。
 
 驱动标签仅描述无线驱动；其余系统和软件包的许可分别遵循对应上游。
 
 ## 维护和验证
 
-客户端源码在 `ota/package/luci-app-online-upgrade`，已同步 LianXia233/gooyjq 的 2.6.17 版，固定来源见 [NOTICE](NOTICE)。固件 CI 记录检出的提交和该目录的 Git tree ID，从同一次检出导入并交叉编译 aarch64 静态 musl 后端，不下载上游预编译插件。保留 H5000M 的统一目录、完整时间戳和配置保留策略；同步新版抽屉界面、日志上限与版本识别修复。
+客户端源码在 `ota/package/luci-app-online-upgrade`，已同步 LianXia233/gooyjq 的 2.7.8 版，固定来源见 [NOTICE](NOTICE)。固件 CI 记录检出的提交和该目录的 Git tree ID，从同一次检出导入并交叉编译 aarch64 静态 musl 后端，不下载上游预编译插件。保留 H5000M 的统一目录、完整时间戳和配置保留策略；同步新版下载引擎、任务状态、Release 网页回退和同源重启检测。
 
 ```sh
 cd ota

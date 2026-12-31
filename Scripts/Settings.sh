@@ -23,6 +23,7 @@ fi
 
 # 保留 SDK 的 ucode、EEPROM 与 HNAT 适配；共同的首启策略在此生成。
 bash "$SCRIPT_DIR/Seed-Factory-Defaults.sh"
+python3 "$SCRIPT_DIR/patch_dhcp.py" ./package/network/services/dnsmasq/files
 
 # ===== 在线升级插件：按机型生成出厂预设 =====
 # 必须在 make defconfig 之前执行：此刻 .config 已含 Config/GENERAL.txt 的

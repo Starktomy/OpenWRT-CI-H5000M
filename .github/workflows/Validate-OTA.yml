@@ -24,6 +24,7 @@ jobs:
           bash -n scripts/publish-catalog.sh
           node --check web/app.js
           node --test tests/test_frontend.cjs
+          node tests/icons_smoke.cjs
           node --check package/luci-app-online-upgrade/root/www/luci-static/resources/online-upgrade/app.js
           python3 scripts/check_package.py
       - uses: dtolnay/rust-toolchain@1.93.1

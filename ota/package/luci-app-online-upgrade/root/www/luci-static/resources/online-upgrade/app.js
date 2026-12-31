@@ -24,6 +24,16 @@
 
 	var rpcId = 0;
 
+	// 浏览器原生网络错误（fetch 被中止/连接重置/服务重启断连）翻译成可读文案，
+	// 避免界面直接暴露英文 “Failed to fetch”。
+	function isNetworkFetchError(e) {
+		if (!e) return false;
+		if (e.name === 'TypeError') return true;
+		var m = String(e.message || e);
+		return m.indexOf('Failed to fetch') >= 0 || m.indexOf('Load failed') >= 0 ||
+			m.indexOf('NetworkError') >= 0;
+	}
+
 	function ubus(method, params) {
 		return fetch('/ubus/', {
 			method: 'POST',
@@ -34,6 +44,13 @@
 				params: [SID, 'luci.online-upgrade', method, params || {}],
 				id: ++rpcId
 			})
+		}).catch(function (e) {
+			if (isNetworkFetchError(e)) {
+				var ne = new Error('无法连接路由器后台（服务重启中或网络瞬断）');
+				ne.transient = true;
+				throw ne;
+			}
+			throw e;
 		}).then(function (r) {
 			if (r.status === 403 || r.status === 401)
 				throw new Error('会话已过期,请刷新页面重新登录 LuCI');
@@ -94,8 +111,10 @@
 	}
 
 	var pollTimer = null;
+	var pollGeneration = 0;
 
 	function stopPoll() {
+		pollGeneration += 1;
 		if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 	}
 
@@ -104,10 +123,15 @@
 		if (!b) return;
 		b.disabled = !!busy;
 		if (label !== undefined) {
-			var txt = b.querySelector('.btn-label') || b.querySelector('span');
+			var txt = b.querySelector('.btn-label') || b.querySelector('span:not(.ou-icon-slot)');
 			if (txt) txt.textContent = label;
-			else b.textContent = label;
+			else if (!b.querySelector('.ou-icon-slot')) b.textContent = label;
 		}
+	}
+
+	function slotHtml(name, cls) {
+		var svg = (window.OUIcons && window.OUIcons.svg) ? window.OUIcons.svg(name, '') : '';
+		return '<span class="ou-icon-slot' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + svg + '</span>';
 	}
 
 	/* ---------------- 通用弹窗 ---------------- */
@@ -116,10 +140,10 @@
 	var dialogPrevFocus = null;
 	var dialogOnClose = null;
 	var OU_DIALOG_ICONS = {
-		primary: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 11 12 14 17 9"/></svg>',
-		danger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
-		warning: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
-		success: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>'
+		primary: (window.OUIcons ? OUIcons.svg('shield') : ''),
+		danger: (window.OUIcons ? OUIcons.svg('alert') : ''),
+		warning: (window.OUIcons ? OUIcons.svg('alert') : ''),
+		success: (window.OUIcons ? OUIcons.svg('check') : '')
 	};
 
 	function ouDialog(opts) {
@@ -317,10 +341,19 @@
 		if (name === 'states') loadStates();
 		if (name === 'backup') refreshBackups();
 		if (name === 'plugin') loadPluginInfo();
-		setTimeout(function () {
+		var focusTries = 0;
+		function focusCloseWhenReady() {
+			if (activeDrawer !== name || focusTries++ > 30) return;
+			var panel = root.querySelector('.ou-drawer-panel') || root;
+			if (document.activeElement && panel.contains(document.activeElement)) return;
 			var btn = root.querySelector('[data-ou-drawer-close]');
-			if (btn && activeDrawer === name) btn.focus();
-		}, 60);
+			if (btn) {
+				try { btn.focus({ preventScroll: true }); } catch (e) { btn.focus(); }
+				if (document.activeElement === btn) return;
+			}
+			requestAnimationFrame(focusCloseWhenReady);
+		}
+		focusCloseWhenReady();
 	}
 
 	function closeDrawerNow(name) {
@@ -483,7 +516,10 @@
 	};
 	var HASH_SOURCE_TEXT = {
 		expected_sha256: '配置中的自定义校验值',
+		config: '配置中的自定义校验值',
 		release_asset: 'Release 校验清单',
+		checksum_asset: 'Release 校验清单',
+		asset_digest: 'GitHub 官方摘要（SHA256）',
 		release_body: 'Release 说明正文',
 		none: '未提供校验依据'
 	};
@@ -494,7 +530,7 @@
 	}
 
 	// 同版本不构成「有更新」：既不能出现「有新版本」引导，也不能把普通升级摆成主操作，
-	// 只保留显式点击的重装 / 切换版本（同版本重装）。
+	// 只保留显式点击的强制升级（同版本重装）。
 	var FORCE_LABEL_SAME = '同版本重装';
 
 	function sameVersionChecked() {
@@ -542,8 +578,12 @@
 		if (panel) panel.classList.toggle('is-open', !!open);
 		if (btn) {
 			btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-			var label = btn.querySelector('span');
-			if (label) label.textContent = open ? '收起判定详情' : '展开判定详情';
+			var label = btn.querySelector('.ou-ev-label') || btn.querySelector('span:not(.ou-icon-slot)');
+			if (label) {
+				var basisList = $('evidence-basis');
+				var count = basisList ? basisList.children.length : 0;
+				label.textContent = (open ? '收起详情' : '判定详情') + (!open && count ? ' (' + count + ')' : '');
+			}
 		}
 		if (detail) detail.open = !!open && !detail.classList.contains('is-hidden');
 	}
@@ -788,7 +828,7 @@
 			// 同版本：不出现「有新版本 / 发现更新」引导，也不把普通升级按钮当成主操作，
 			// 只保留显式点击的重装 / 切换版本（同版本重装）。详细依据放在证据面板，
 			// 这里只给下一步动作，避免同一句话重复两遍。
-			msg = '无需升级：当前固件与 Release 同版本。如需同版本重装，请点击「重装 / 切换版本」。';
+			msg = '无需升级：当前固件与 Release 同版本。如需同版本重装，请点击「同版本重装」。';
 			if (ver.state === 'suspect') msg += ' 本地版本依据较弱，仅供参考。';
 			lvl = 'ok';
 			if (badge) {
@@ -948,18 +988,22 @@
 			if (cd) cd.textContent = Math.max(seconds, 0);
 		}, 1000);
 
-		// 轮询直到路由器重新响应（LAN IP 可能变化，因此同时尝试主机名与常见网关地址）
-		var targets = [location.origin, 'http://immortalwrt.lan', 'http://192.168.1.1'];
-		var t = 0;
+		// 只探测当前浏览器正在使用的同源管理地址（保留域名 / 端口映射 / 非默认网段等访问方式），
+		// 绝不跳转默认 mDNS 主机名或硬编码网关 IP 等外部地址；
+		// 且必须收到正常 HTTP 响应（非 502/503 等网关未就绪状态）才直接刷新当前页面。
 		var ping = setInterval(function () {
-			fetch(targets[t % targets.length] + '/cgi-bin/luci/', {
-				method: 'HEAD', cache: 'no-store',
-				signal: (function () { var c = new AbortController(); setTimeout(function () { c.abort(); }, 3000); return c.signal; })()
-			}).then(function () {
+			var c = new AbortController();
+			var to = setTimeout(function () { try { c.abort(); } catch (e) {} }, 3000);
+			fetch(location.origin + '/cgi-bin/luci/', {
+				method: 'HEAD', cache: 'no-store', signal: c.signal
+			}).then(function (r) {
+				clearTimeout(to);
+				if (!r || !r.ok) return; // 反向代理 502/503 或 uhttpd 尚未就绪：继续等待
 				clearInterval(ping);
 				clearInterval(timer);
-				location.href = targets[t % targets.length] + '/cgi-bin/luci/admin/system/online_upgrade';
-			}).catch(function () { t++; });
+				// 直接刷新浏览器当前页面（带防缓存戳，避开旧 LuCI HTML 缓存）
+				hardRefreshPage();
+			}).catch(function () { clearTimeout(to); });
 		}, 3000);
 	}
 
@@ -1000,52 +1044,151 @@
 		}
 	}
 
-	function renderProgress(st) {
-		if (!$('card-progress')) return;
-		$('card-progress').style.display = '';
-		$('progress-bar').style.width = (st.pct || 0) + '%';
-		$('progress-pct').textContent = (st.pct || 0) + '%';
-		$('progress-text').textContent = (st.error ? (' ' + st.error) : (st.msg || STAGE_TEXT[st.stage] || st.stage));
-		updatePipeline(st.stage);
+	function setStatusBadge(text, cls) {
+		var b = $('status-badge');
+		if (!b) return;
+		b.className = 'ou-status-pill ' + (cls || 'ok');
+		b.innerHTML = '';
+		var dot = document.createElement('span');
+		dot.className = 'ou-dot ' + (cls || 'ok');
+		b.appendChild(dot);
+		b.appendChild(document.createTextNode(' ' + text));
 	}
 
-	function pollUpgrade() {
+	function setProgressBadge(text, cls) {
+		var b = $('progress-stage-badge');
+		if (!b) return;
+		b.className = 'ou-status-pill ' + (cls || 'update');
+		b.innerHTML = '';
+		var dot = document.createElement('span');
+		dot.className = 'ou-dot ' + (cls || 'update');
+		b.appendChild(dot);
+		b.appendChild(document.createTextNode(' ' + text));
+	}
+
+	var lastStatusSnapshot = null;
+
+	function renderProgress(st) {
+		if (!$('card-progress') || !st) return;
+		lastStatusSnapshot = st;
+		$('card-progress').style.display = '';
+		var pct = Math.max(0, Math.min(100, Number(st.pct) || 0));
+		$('progress-bar').style.width = pct + '%';
+		$('progress-pct').textContent = Math.round(pct) + '%';
+		$('progress-text').textContent = st.error || st.msg || STAGE_TEXT[st.stage] || st.stage || '就绪';
+		updatePipeline(st.stage);
+
+		var map = {
+			downloading: ['多路下载中', 'update', '下载中', 'update'],
+			paused: ['下载已暂停', 'warn', '已暂停', 'warn'],
+			downloaded: ['校验与收尾', 'update', '下载完成', 'ok'],
+			saving: ['写入校验', 'update', '校验中', 'update'],
+			backing_up: ['备份配置', 'update', '备份中', 'update'],
+			backup_done: ['准备刷写', 'update', '待刷写', 'update'],
+			flashing: ['正在刷写', 'update', '刷写中', 'update'],
+			failed: ['任务失败', 'err', '失败', 'err'],
+			aborted: ['任务已停止', 'warn', '已停止', 'warn']
+		};
+		var m = map[st.stage];
+		if (st.stage === 'downloaded' && (pollMode === 'download' || (st.result && st.result.firmware))) {
+			m = ['下载完成', 'ok', '下载完成', 'ok'];
+		}
+		if (m) {
+			setStatusBadge(m[0], m[1]);
+			setProgressBadge(m[2], m[3]);
+		}
+		$('card-progress').classList.toggle('is-error', st.stage === 'failed');
+		$('card-progress').classList.toggle('is-paused', st.stage === 'paused');
+		// Feed live status numbers into telemetry immediately (1s cadence),
+		// even while TaskStore history is throttled to 5s writes.
+		renderLiveTelemetry(lastTasks || []);
+		updateHeroTelemetry();
+	}
+
+	function handlePollStop(st, mode) {
+		// Caller stops polling first (which increments generation).
+		if (st.stage === 'flashing') {
+			showRebootOverlay();
+			refreshTasks();
+			return;
+		}
+		refreshTasks();
+		if (st.stage === 'failed') {
+			setBusy('btn-check', false, '检查更新');
+			// Only explicit full-upgrade flow exposes force-flash on failure.
+			if (mode === 'upgrade') showBtn('btn-force', true);
+			if (st.error) hint('task-hint', st.error, 'err');
+			hint('check-result', (mode === 'download' ? '固件下载失败：' : '操作失败：') + (st.error || st.msg || '未知错误'), 'err');
+			return;
+		}
+		if (st.stage === 'aborted') {
+			setBusy('btn-check', false, '检查更新');
+			hint('task-hint', '任务已停止，已下载分块与断点文件已保留，可再次开始续传。', 'warn');
+			hint('check-result', st.error || '下载已停止，断点已保留', 'warn');
+			return;
+		}
+		if (st.stage === 'downloaded') {
+			$('card-progress').style.display = '';
+			$('card-progress').classList.add('is-download-only');
+			setBusy('btn-check', false, '检查更新');
+			hint('task-hint', st.msg || '固件已下载并通过校验，未执行刷写。', 'ok');
+			hint('check-result', '固件已下载并通过校验（未执行刷写）', 'ok');
+		}
+	}
+
+	function pollUpgrade(mode) {
 		stopPoll();
+		var gen = pollGeneration;
+		var localMode = mode || 'auto';
 		var skipped = 0;
 		var ticks = 0;
+		var tickRunning = false;
+		pollMode = localMode;
+		if ($('card-progress')) {
+			$('card-progress').classList.toggle('is-download-only', localMode === 'download');
+		}
+		function isTerminal(st) {
+			if (!st || !st.stage) return false;
+			if (st.stage === 'flashing' || st.stage === 'failed' || st.stage === 'aborted') return true;
+			// download_only() writes result.firmware; full run() uses bare stage "downloaded" mid-flight.
+			if (st.stage === 'downloaded') {
+				if (localMode === 'download') return true;
+				if (localMode === 'auto' && st.result && st.result.firmware) return true;
+			}
+			return false;
+		}
 		function tick() {
-			Promise.all([ubus('get_status'), ubus('get_log')]).then(function (rs) {
-				var st = rs[0], lg = rs[1];
+			if (gen !== pollGeneration || tickRunning) return;
+			tickRunning = true;
+			ticks++;
+			var wantLog = (ticks === 1 || ticks % 3 === 0);
+			Promise.all([
+				ubus('get_status'),
+				wantLog ? ubus('get_log') : Promise.resolve(null)
+			]).then(function (rs) {
+				if (gen !== pollGeneration) return;
+				var st = rs[0] || {};
+				var lg = rs[1];
 				if (pollFilter) {
 					if (!isFreshRun(st)) {
 						if (++skipped > 20) {
 							stopPoll();
-							hint('check-result', '未读取到本次任务的状态，可能有另一个操作正在进行，详见运行日志', 'err');
+							hint('check-result', '未读取到本次任务状态，可能有其他操作正在执行，请查看运行日志。', 'err');
 						}
 						return;
 					}
 					pollFilter = false;
 				}
-				if (lg && lg.log) {
-					renderLog(lg.log);
-				}
+				if (lg && lg.log) renderLog(lg.log);
 				renderProgress(st);
-				ticks++;
-				if (ticks % 3 === 0) refreshTasks();
-				if (st.stage === 'flashing') {
-					showRebootOverlay();
-				} else if (st.stage === 'failed') {
+				if (isTerminal(st)) {
 					stopPoll();
-					setBusy('btn-check', false, '检查更新');
-					showBtn('btn-force', true);
-					$('card-progress').style.display = 'none';
-					hint('check-result', '操作失败: ' + (st.error || '未知错误'), 'err');
-					// 把停止原因（慢速证据、用户取消等）同步显示在任务卡片中，
-					// 并刷新最终的历史任务状态。
-					if (st.error) hint('task-hint', ' ' + st.error, 'err');
-					refreshTasks();
+					handlePollStop(st, localMode);
+					return;
 				}
-			}).catch(function () { /* keep polling; device may reboot mid-poll */ });
+				if (ticks % 2 === 0) refreshTasks();
+			}).catch(function () { /* keep polling; device may reboot mid-poll */ })
+				.finally(function () { tickRunning = false; });
 		}
 		tick();
 		pollTimer = setInterval(tick, 1000);
@@ -1085,6 +1228,8 @@
 
 	function doStartUpgrade(isForce) {
 		var same = sameVersionChecked();
+		var forceBtn = $('btn-force');
+		var hadForce = !!(forceBtn && forceBtn.style.display !== 'none' && !forceBtn.classList.contains('is-hidden'));
 		setBusy('btn-upgrade', true, '启动中...');
 		setBusy('btn-force', true, '启动中...');
 		stopPoll();
@@ -1092,13 +1237,10 @@
 			pollFilter = true;
 			return ubus('start_upgrade', { force: isForce === true });
 		}).then(function (r) {
-			// 同上：撞锁时后端返回 {ok:false,error}，ubus 不会 reject。若按「已启动」
-			// 继续，两个按钮会被隐藏并进入对别的任务的无效轮询，页面卡死只能刷新。
 			if (r && r.ok === false) {
-				// 撞锁失败恢复按钮时也要维持「同版本不摆普通升级入口」的口径
 				showBtn('btn-upgrade', !same);
-				showBtn('btn-force', true);
-				setBusy('btn-upgrade', false, '立即升级');
+				showBtn('btn-force', hadForce);
+				setBusy('btn-upgrade', false, '升级');
 				setBusy('btn-force', false, forceLabel());
 				$('card-progress').style.display = 'none';
 				hint('check-result', r.error || '升级未能启动', 'err');
@@ -1106,12 +1248,14 @@
 			}
 			showBtn('btn-upgrade', false);
 			showBtn('btn-force', false);
-			setBusy('btn-upgrade', false, '立即升级');
+			setBusy('btn-upgrade', false, '升级');
 			setBusy('btn-force', false, forceLabel());
 			$('card-progress').style.display = '';
-			pollUpgrade();
+			pollUpgrade('upgrade');
 		}).catch(function (e) {
-			setBusy('btn-upgrade', false, '立即升级');
+			showBtn('btn-upgrade', !same);
+			showBtn('btn-force', hadForce);
+			setBusy('btn-upgrade', false, '升级');
 			setBusy('btn-force', false, forceLabel());
 			hint('check-result', '升级请求失败: ' + e.message, 'err');
 		});
@@ -1122,61 +1266,464 @@
 	var taskTimer = null;
 	var taskActive = null;
 	var taskDetailTimer = null;
+	var taskDetailId = null;
+	var lastTasks = [];
+	var tasksLoaded = false;
+	var tasksInFlight = false;
+	var taskFailCount = 0;
+	var taskCommandInFlight = null;
+	var taskStartInFlight = false;
+	var taskFilter = 'all';
+	var taskExpanded = false;
+	var taskListFingerprint = '';
+	var taskPluginRunning = false;
+	var speedHistory = {};
+	var lastSpeedSampleTs = 0;
+	var pollMode = 'auto';
+	var lastControlTask = null;
 
 	function stopTaskDetail() {
-		if (taskDetailTimer) {
-			clearInterval(taskDetailTimer);
-			taskDetailTimer = null;
+		if (taskDetailTimer) { clearInterval(taskDetailTimer); taskDetailTimer = null; }
+		taskDetailId = null;
+	}
+
+	function fmtSpeed(bps) {
+		var n = Number(bps || 0);
+		if (n <= 0) return '0 KB/s';
+		if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB/s';
+		if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB/s';
+		if (n >= 1024) return (n / 1024).toFixed(1) + ' KB/s';
+		return Math.round(n) + ' B/s';
+	}
+
+	function fmtEta(t) {
+		if (!t || t.state !== 'running') return '';
+		var total = Number(t.total) || 0, done = Number(t.done) || 0, speed = Number(t.speed_bps) || 0;
+		if (total <= done || speed < 2048) return '';
+		var sec = Math.max(1, Math.round((total - done) / speed));
+		if (sec < 60) return sec + ' 秒';
+		if (sec < 3600) return Math.ceil(sec / 60) + ' 分钟';
+		return (sec / 3600).toFixed(1) + ' 小时';
+	}
+
+	function taskStateLabel(s) {
+		var m = { running: '下载中', paused: '已暂停', done: '已完成', failed: '失败', aborted: '已停止' };
+		return m[s] || s || '未知';
+	}
+
+	function taskDisplayState(t) {
+		if (t && t.kind === 'plugin' && t.state === 'running') {
+			var reason = t.reason || '';
+			if (reason.indexOf('正在安装') >= 0 || reason.indexOf('安装插件包') >= 0) return '安装中';
+			if (reason.indexOf('校验') >= 0) return '校验中';
+		}
+		return taskStateLabel(t && t.state);
+	}
+
+	function taskSourceHost(t) {
+		var u = (t && (t.url || t.source)) || '';
+		if (!u) return '自动线路';
+		try {
+			var a = document.createElement('a');
+			a.href = u;
+			return a.host || '远端线路';
+		} catch (e) { return '远端线路'; }
+	}
+
+	function taskShortTime(ts) {
+		if (!ts) return '';
+		var d = new Date(Number(ts) * 1000);
+		if (isNaN(d.getTime())) return '';
+		function p(n) { return n < 10 ? '0' + n : '' + n; }
+		return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+	}
+
+	function taskChunkSummary(t) {
+		var s = t.chunk_states || '';
+		var done = 0;
+		for (var i = 0; i < s.length; i++) if (s.charAt(i) === 'D') done++;
+		return { done: done || Number(t.chunks_done) || 0, total: Number(t.chunks_total) || s.length || 0 };
+	}
+
+	function mergeLiveStatusIntoTask(task, st) {
+		if (!task || !st) return task;
+		if (st.stage !== 'downloading' && st.stage !== 'paused') return task;
+		if (st.done === undefined && st.pct === undefined) return task;
+		var copy = {};
+		Object.keys(task).forEach(function (k) { copy[k] = task[k]; });
+		['done', 'total', 'speed_bps', 'workers', 'segments', 'chunk_size', 'chunks_total', 'chunks_done', 'chunks_running'].forEach(function (k) {
+			if (st[k] !== undefined) copy[k] = st[k];
+		});
+		if (st.chunk_states) copy.chunk_states = st.chunk_states;
+		if (st.stage === 'paused') { copy.state = 'paused'; copy.speed_bps = 0; }
+		else if (copy.state !== 'paused') { copy.state = 'running'; }
+		if (copy.total > 0) copy.progress = Math.min(100, (Number(copy.done) || 0) * 100 / Number(copy.total));
+		return copy;
+	}
+
+	function findTaskByOwner(list, tid, kind) {
+		if (tid) {
+			for (var i = 0; i < list.length; i++) if (list[i].id === tid) return list[i];
+		}
+		for (var j = 0; j < list.length; j++) {
+			var st = list[j].state;
+			if ((st === 'running' || st === 'paused') && (!kind || list[j].kind === kind)) return list[j];
+		}
+		return null;
+	}
+
+	function mergeLiveSnapshots(list, fwSt, plSt) {
+		var out = list.slice();
+		if (fwSt && (fwSt.stage === 'downloading' || fwSt.stage === 'paused')) {
+			var target = findTaskByOwner(out, fwSt.task_id, 'firmware');
+			if (!target) target = findTaskByOwner(out, fwSt.task_id, null);
+			if (target) {
+				for (var i = 0; i < out.length; i++) {
+					if (out[i].id === target.id) out[i] = mergeLiveStatusIntoTask(out[i], fwSt);
+				}
+			}
+		}
+		if (plSt && (plSt.state === 'downloading' || plSt.state === 'paused') && plSt.done !== undefined) {
+			var pt = findTaskByOwner(out, plSt.task_id, 'plugin');
+			if (pt) {
+				var pst = {
+					stage: plSt.state === 'paused' ? 'paused' : 'downloading',
+					done: plSt.done, total: plSt.total || pt.total,
+					speed_bps: plSt.speed_bps, chunk_states: plSt.chunk_states,
+					segments: plSt.segments, workers: plSt.workers, chunks_done: plSt.chunks_done,
+					chunks_total: plSt.chunks_total, chunks_running: plSt.chunks_running
+				};
+				for (var j = 0; j < out.length; j++) {
+					if (out[j].id === pt.id) out[j] = mergeLiveStatusIntoTask(out[j], pst);
+				}
+			}
+		}
+		return out;
+	}
+
+	function recordSpeedSample(id, bps) {
+		if (!id) return;
+		var arr = speedHistory[id] || (speedHistory[id] = []);
+		arr.push(Math.max(0, Number(bps) || 0));
+		if (arr.length > 36) arr.splice(0, arr.length - 36);
+	}
+
+	function sortedTasks(list) {
+		return (list || []).slice().sort(function (a, b) {
+			var aa = (a.state === 'running' || a.state === 'paused') ? 1 : 0;
+			var bb = (b.state === 'running' || b.state === 'paused') ? 1 : 0;
+			if (aa !== bb) return bb - aa;
+			return (Number(b.created) || 0) - (Number(a.created) || 0);
+		});
+	}
+
+	function isTaskRunning(t) { return t && (t.state === 'running' || t.state === 'paused'); }
+
+	function syncTaskButtons() {
+		// Legacy signature kept for any external caller.
+		if (arguments.length) {
+			var activeArg = arguments[0];
+			if (typeof activeArg === 'string') {
+				for (var i = 0; i < lastTasks.length; i++) {
+					if (lastTasks[i].state === activeArg && (activeArg === 'running' || activeArg === 'paused')) { lastControlTask = lastTasks[i]; break; }
+				}
+			}
+		}
+		var locked = !!taskCommandInFlight || !!taskStartInFlight;
+		var t = lastControlTask;
+		var state = t ? t.state : null;
+		var anyActive = false;
+		for (var j = 0; j < lastTasks.length; j++) if (isTaskRunning(lastTasks[j])) anyActive = true;
+		setBusy('btn-start-download', locked || anyActive, '下载固件');
+		setBusy('btn-pause-download', locked || state !== 'running', '暂停');
+		setBusy('btn-resume-download', locked || state !== 'paused', '继续');
+		setBusy('btn-cancel-download', locked || (state !== 'running' && state !== 'paused'), '停止');
+	}
+
+		function chunkStatesFor(t) {
+		if (!t) return '';
+		if (t.state === 'done') {
+			var n = Math.max(1, Math.min(512, Number(t.chunks_total) || Number(t.segments) || 1));
+			return new Array(n + 1).join('D');
+		}
+		return t.chunk_states || '';
+	}
+	function taskItemHtml(t) {
+		var running = isTaskRunning(t);
+		var total = Number(t.total) || 0, done = Number(t.done) || 0;
+		var pct = total > 0 ? Math.min(100, Math.round(done * 100 / total * 10) / 10) : (t.state === 'done' ? 100 : 0);
+		var isPlugin = t.kind === 'plugin';
+		var chunks = taskChunkSummary(t);
+		var host = taskSourceHost(t);
+		var sizeTxt = total > 0 ? (fmtSize(done) + ' / ' + fmtSize(total)) : fmtSize(done);
+		var sub = [];
+		sub.push(sizeTxt);
+		if (t.state === 'running' && t.speed_bps > 0) sub.push(fmtSpeed(t.speed_bps));
+		var eta = fmtEta(t);
+		if (eta) sub.push('剩 ' + eta);
+		if (chunks.total > 0 && t.state !== 'done') sub.push(chunks.done + '/' + chunks.total + ' 块');
+		else if (t.segments && t.state !== 'done') sub.push((t.segments || 0) + ' 连接');
+		var reason = (t.reason || '').trim();
+		// Generic completion/install reasons add little value when the status pill already says it.
+		var showNote = reason && reason !== '已完成' && reason !== '已下载并校验' && reason !== '正在多路下载' && reason !== '正在下载' && reason !== taskDisplayState(t);
+		var segHtml = t.chunk_states
+			? '<div class="ou-titem-segs" data-row-seg="' + esc(t.id) + '"></div>'
+			: '<div class="ou-titem-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>';
+		return '<div class="ou-titem' + (running ? ' is-active' : '') + '" role="listitem" data-row-id="' + esc(t.id) + '">' +
+			'<div class="ou-titem-main">' +
+				'<div class="ou-titem-file">' +
+					'<span class="ou-titem-kind-icon' + (isPlugin ? ' is-plugin' : '') + '">' + slotHtml(isPlugin ? 'package' : 'chip') + '</span>' +
+					'<div class="ou-titem-file-copy">' +
+						'<span class="ou-titem-name" title="' + esc(t.name || t.id) + '">' + esc(t.name || '未命名任务') + '</span>' +
+						'<div class="ou-titem-meta-line"><span class="ou-titem-kind-tag' + (isPlugin ? ' plugin' : '') + '">' + (isPlugin ? '插件' : '固件') + '</span><span title="' + esc(t.url || '') + '">' + esc(host + (t.created ? ' · ' + taskShortTime(t.created) : '')) + '</span></div>' +
+					'</div>' +
+				'</div>' +
+				'<div class="ou-titem-prog">' +
+					'<div class="ou-titem-prog-top"><span class="ou-tstate st-' + esc(t.state) + '">' + esc(taskDisplayState(t)) + '</span><strong>' + pct.toFixed(pct % 1 ? 1 : 0) + '%</strong></div>' +
+					segHtml +
+					'<div class="ou-titem-prog-sub"><span>' + esc(sub.join(' · ')) + '</span></div>' +
+				'</div>' +
+				'<div class="ou-titem-actions">' +
+					'<button type="button" class="ou-icon-act" data-act="detail" data-task-id="' + esc(t.id) + '" title="任务详情" aria-label="查看任务详情">' + slotHtml('search') + '</button>' +
+					(!running ? '<button type="button" class="ou-icon-act is-danger" data-act="delete" data-task-id="' + esc(t.id) + '" title="删除记录" aria-label="删除任务记录">' + slotHtml('trash') + '</button>' : '') +
+				'</div>' +
+			'</div>' +
+			(showNote ? '<p class="ou-titem-note' + (t.state === 'failed' ? ' is-err' : '') + '" title="' + esc(reason) + '">' + esc(reason) + '</p>' : '') +
+		'</div>';
+	}
+
+	function renderTaskList() {
+		var host = $('task-list');
+		if (!host) return;
+		var all = sortedTasks(lastTasks);
+		var activeCount = all.filter(isTaskRunning).length;
+		var histCount = all.length - activeCount;
+		document.querySelectorAll('[data-task-filter]').forEach(function (b) {
+			var k = b.getAttribute('data-task-filter');
+			b.classList.toggle('is-active', k === taskFilter);
+			b.textContent = k === 'all' ? ('全部 ' + all.length) : k === 'active' ? ('进行中 ' + activeCount) : ('历史 ' + histCount);
+		});
+		setText('task-count-badge', String(all.length));
+
+		var visible = all.filter(function (t) {
+			if (taskFilter === 'active') return isTaskRunning(t);
+			if (taskFilter === 'history') return !isTaskRunning(t);
+			return true;
+		});
+		var limit = taskExpanded ? visible.length : (taskFilter === 'history' ? 6 : Math.max(4, visible.filter(isTaskRunning).length + 3));
+		var shown = visible.slice(0, limit);
+		var moreBtn = $('btn-task-more');
+		if (moreBtn) {
+			var hiddenCount = visible.length - shown.length;
+			moreBtn.style.display = hiddenCount > 0 || taskExpanded ? '' : 'none';
+			moreBtn.classList.toggle('is-hidden', !(hiddenCount > 0 || taskExpanded));
+			moreBtn.textContent = taskExpanded ? '收起列表' : ('展开其余 ' + hiddenCount + ' 条');
+		}
+		var html = shown.length ? shown.map(taskItemHtml).join('') : '<div class="ou-titem-empty">' +
+			(taskFilter === 'active' ? '当前没有进行中的下载任务' : taskFilter === 'history' ? '暂无历史下载记录' : '暂无下载任务，点击上方「下载固件」开始') + '</div>';
+		var fp = taskFilter + '|' + taskExpanded + '|' + shown.map(function (t) {
+			return [t.id, t.state, t.done, Math.round(Number(t.speed_bps) || 0), t.reason, t.chunk_states, t.chunks_running].join(':');
+		}).join('|');
+		if (fp !== taskListFingerprint) {
+			taskListFingerprint = fp;
+			var prevFocus = document.activeElement;
+			var focusAct = prevFocus && host.contains(prevFocus) ? prevFocus.getAttribute('data-act') : null;
+			var focusId = prevFocus && host.contains(prevFocus) ? prevFocus.getAttribute('data-task-id') : null;
+			host.innerHTML = html;
+			if (window.OUIcons) {
+				shown.forEach(function (t) {
+					var box = host.querySelector('[data-row-seg="' + t.id + '"]');
+					if (box) OUIcons.renderSegments(box, chunkStatesFor(t), { max: 36, height: 11 });
+				});
+			}
+			if (focusAct && focusId) {
+				var next = host.querySelector('[data-act="' + focusAct + '"][data-task-id="' + focusId + '"]');
+				if (next) { try { next.focus(); } catch (e) {} }
+			}
+		}
+		if (window.OUIcons) {
+			shown.forEach(function (t) {
+				var box = host.querySelector('[data-row-seg="' + t.id + '"]');
+				if (box && box.childElementCount === 0) OUIcons.renderSegments(box, chunkStatesFor(t), { max: 36, height: 11 });
+			});
+		}
+	}
+
+	function liveDisplayTask(list) {
+		var sorted = sortedTasks(list);
+		var st = lastStatusSnapshot || {};
+		var active = null, activePlugin = null;
+		for (var i = 0; i < sorted.length; i++) {
+			if (sorted[i].state === 'running' || sorted[i].state === 'paused') {
+				if (sorted[i].kind !== 'plugin' && !active) active = sorted[i];
+				if (sorted[i].kind === 'plugin' && !activePlugin) activePlugin = sorted[i];
+			}
+		}
+		var stBusy = st.stage === 'downloading' || st.stage === 'paused';
+		if (active && stBusy) return mergeLiveStatusIntoTask(active, st);
+		if (active) return active;
+		if (stBusy && (st.done !== undefined || st.pct !== undefined)) {
+			return {
+				id: st.task_id || '__live__', name: st.result && st.result.firmware || '固件多连接传输',
+				state: st.stage === 'paused' ? 'paused' : 'running',
+				done: Number(st.done) || 0, total: Number(st.total) || 0,
+				speed_bps: st.stage === 'paused' ? 0 : (Number(st.speed_bps) || 0),
+				chunk_states: st.chunk_states || '', chunks_done: st.chunks_done || 0,
+				chunks_total: st.chunks_total || 0, chunks_running: st.chunks_running || 0,
+				segments: st.segments || st.workers || 0, workers: st.workers || 0
+			};
+		}
+		if (activePlugin) return activePlugin;
+		return sorted.length ? sorted[0] : null;
+	}
+
+	function renderLiveTelemetry(list) {
+		if (!$('task-live-panel')) return;
+		var t = liveDisplayTask(list || []);
+		if (!window.OUIcons) return;
+		if (!t) {
+			OUIcons.renderRing($('task-live-ring'), 0, { tone: 'muted', label: '就绪' });
+			OUIcons.renderSegments($('task-live-segments'), '', { max: 32, height: 20 });
+			OUIcons.renderSparkline($('task-speed-spark'), [], {});
+			setText('task-live-name', '暂无下载任务');
+			setText('task-live-state', '空闲');
+			$('task-live-state').className = 'ou-tlive-state';
+			$('task-live-speed').textContent = '0 KB/s';
+			$('task-live-metrics').innerHTML = '<span>多连接引擎就绪</span><span>断点自动续传</span>';
+			setText('task-summary-line', '断点自动保留 · 停止后可续传');
+			return;
+		}
+		var total = Number(t.total) || 0, done = Number(t.done) || 0;
+		var pct = total > 0 ? Math.min(100, done * 100 / total) : (t.state === 'done' ? 100 : (Number(t.progress) || 0));
+		var tone = t.state === 'paused' ? 'amber' : t.state === 'done' ? 'green' : t.state === 'failed' ? 'red' : t.state === 'aborted' ? 'muted' : 'blue';
+		var shortLabel = taskDisplayState(t).replace('下载中', '传输中');
+		OUIcons.renderRing($('task-live-ring'), pct, { tone: tone, label: shortLabel, active: t.state === 'running' });
+		OUIcons.renderSegments($('task-live-segments'), chunkStatesFor(t), { max: 48, height: 20 });
+		var running = t.state === 'running';
+		if (running && (Date.now() - lastSpeedSampleTs > 1000)) {
+			lastSpeedSampleTs = Date.now();
+			recordSpeedSample(t.id, t.speed_bps);
+		}
+		var hist = running || t.state === 'paused' ? (speedHistory[t.id] || []) : [];
+		OUIcons.renderSparkline($('task-speed-spark'), hist, {});
+		setText('task-live-name', t.name || '固件下载');
+		setText('task-live-state', shortLabel);
+		$('task-live-state').className = 'ou-tlive-state st-' + t.state;
+		$('task-live-speed').textContent = running ? fmtSpeed(t.speed_bps) : (t.state === 'paused' ? '已暂停' : '0 KB/s');
+		var chunks = taskChunkSummary(t);
+		var metrics = [];
+		if (total > 0) metrics.push(fmtSize(done) + ' / ' + fmtSize(total));
+		if (chunks.total && t.state !== 'done') metrics.push(chunks.done + '/' + chunks.total + ' 块');
+		if (running || t.state === 'paused') {
+			if (t.segments || t.workers) metrics.push((t.chunks_running || 0) + '/' + (t.segments || t.workers || 0) + ' 连接');
+			var eta = fmtEta(t);
+			if (eta) metrics.push('剩 ' + eta);
+		}
+		if (!metrics.length) metrics.push('SHA-256 与分块校验');
+		$('task-live-metrics').innerHTML = metrics.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('');
+		setText('task-summary-line', t.state === 'paused'
+			? '已暂停 · 连接已释放，点击「继续」恢复'
+			: (running ? '传输中 · 暂停或停止均保留断点' : '断点自动保留 · 停止后可续传'));
+	}
+
+	function updateHeroTelemetry() {
+		if (!window.OUIcons || !$('hero-telemetry')) return;
+		var st = lastStatusSnapshot || {};
+		var sorted = sortedTasks(lastTasks || []);
+		var task = null;
+		for (var i = 0; i < sorted.length; i++) if (isTaskRunning(sorted[i])) { task = sorted[i]; break; }
+		var mode = 'idle', pct = 0, lanes = (task && (task.segments || task.workers)) || 6, speed = 0, label = '多连接引擎就绪';
+		var pillText = '系统就绪', pillCls = '';
+
+		if (st.stage === 'flashing') {
+			mode = 'flashing'; pct = st.pct || 95; label = '正在刷写固件'; pillText = '固件刷写中'; pillCls = 'is-active';
+		} else if (st.stage === 'paused' || (task && task.state === 'paused')) {
+			mode = 'paused'; pct = st.pct || (task && task.total ? task.done * 100 / task.total : 0);
+			lanes = (st.segments || (task && task.segments)) || lanes; speed = 0;
+			label = '已暂停 · 连接已释放'; pillText = '传输已暂停'; pillCls = 'is-warn';
+		} else if (st.stage === 'downloading' || task) {
+			mode = 'running';
+			pct = task && task.total ? task.done * 100 / task.total : (st.pct || 0);
+			if (task && task.speed_bps !== undefined) speed = task.speed_bps;
+			lanes = (task && task.segments) || st.segments || lanes;
+			label = st.stage === 'saving' || st.stage === 'backing_up' ? '写入与备份配置' : '多连接并发传输';
+			pillText = label; pillCls = 'is-active';
+		} else if (st.stage === 'downloaded') {
+			mode = 'done'; pct = 100; lanes = st.segments || lanes; label = '下载与校验完成';
+			pillText = '下载已完成'; pillCls = '';
+		} else if (st.stage === 'failed') {
+			mode = 'error'; pct = st.pct || 0; label = '传输失败 · 断点保留';
+			pillText = '任务异常'; pillCls = 'is-err';
+		} else if (st.stage === 'aborted') {
+			mode = 'error'; pct = st.pct || 0; label = '已停止 · 断点保留';
+			pillText = '已停止'; pillCls = 'is-warn';
+		}
+		OUIcons.renderHero($('hero-telemetry'), {
+			mode: mode, pct: pct, lanes: lanes,
+			speedText: (mode === 'running' && speed > 0) ? fmtSpeed(speed) : '',
+			label: label
+		});
+		var pill = $('hero-state-pill');
+		if (pill) {
+			pill.className = 'ou-hero-state-pill ' + pillCls;
+			var pt = pill.querySelector('.ou-pill-text');
+			if (pt) pt.textContent = pillText;
 		}
 	}
 
 	function taskDetailHtml(t) {
-		var total = Number(t.chunks_total) || 0;
-		var states = t.chunk_states || '';
-		var pct = t.total > 0 ? Math.min(100, Math.round(t.done / t.total * 100)) : 0;
-		var cells = '';
-		var limit = Math.min(total, 600);
-		for (var i = 0; i < limit; i++) {
-			var s = states.charAt(i);
-			var cls = s === 'D' ? 'done' : s === 'R' ? 'running' : 'pending';
-			cells += '<span class="ou-chunk-cell ' + cls + '" title="分块 ' + (i + 1) + ' · ' +
-				(cls === 'done' ? '完成' : cls === 'running' ? '传输中' : '等待') + '"></span>';
+		var total = Number(t.total) || 0, done = Number(t.done) || 0;
+		var pct = total > 0 ? Math.min(100, Math.round(done * 100 / total * 10) / 10) : (t.state === 'done' ? 100 : 0);
+		var chunks = taskChunkSummary(t);
+		var eta = fmtEta(t);
+		var reason = (t.reason || '').trim();
+		return '<div class="ou-dl-detail">' +
+			'<div class="ou-dl-headline"><div style="min-width:0"><div class="ou-dl-headline-title">' + esc(t.name || t.id) + '</div><div class="ou-dl-headline-sub">' + esc(t.kind === 'plugin' ? '插件更新包' : '固件资产') + ' · ' + esc(taskSourceHost(t)) + '</div></div><span class="ou-tstate st-' + esc(t.state) + '">' + esc(taskDisplayState(t)) + '</span></div>' +
+			'<div class="ou-dl-kpis">' +
+				'<div class="ou-dl-kpi"><span>已下载 / 总量</span><strong title="' + esc(fmtSize(done) + ' / ' + fmtSize(total)) + '">' + esc(fmtSize(done) + ' / ' + fmtSize(total)) + '</strong></div>' +
+				'<div class="ou-dl-kpi"><span>实时速度</span><strong>' + esc(t.state === 'running' ? fmtSpeed(t.speed_bps) : '—') + '</strong></div>' +
+				'<div class="ou-dl-kpi"><span>预计剩余</span><strong>' + esc(eta || (t.state === 'done' ? '已完成' : '—')) + '</strong></div>' +
+				'<div class="ou-dl-kpi"><span>连接与分块</span><strong>' + (t.chunks_running || 0) + '/' + (t.segments || t.workers || 0) + ' · ' + chunks.done + '/' + chunks.total + '</strong></div>' +
+			'</div>' +
+			'<div class="ou-dl-chart-card"><div class="ou-dl-chart-head"><span>分块覆盖 · ' + pct.toFixed(1) + '%</span><span class="ou-dl-legend"><span><i style="background:#3b82f6"></i>完成</span><span><i style="background:#06b6d4"></i>传输中</span><span><i style="background:#e8eef7"></i>等待</span></span></div><div class="ou-dl-detail-segs" id="task-detail-segments"></div></div>' +
+			'<div class="ou-dl-chart-card"><div class="ou-dl-chart-head"><span>吞吐趋势（最近采样）</span><span class="ou-dl-legend">块大小 ' + esc(t.chunk_size ? fmtSize(t.chunk_size) : '—') + '</span></div><div class="ou-dl-spark-box" id="task-detail-spark"></div></div>' +
+			(reason ? '<div class="ou-dl-detail-reason">' + esc(reason) + '</div>' : '') +
+			'<details class="ou-dl-meta"><summary>文件与连接元数据</summary><dl class="ou-dl-meta-grid">' +
+				'<dt>状态进度</dt><dd>' + esc(taskDisplayState(t)) + ' · ' + pct.toFixed(1) + '%</dd>' +
+				'<dt>分块大小</dt><dd>' + esc(t.chunk_size ? fmtSize(t.chunk_size) : '单流或未分段') + '</dd>' +
+				'<dt>创建时间</dt><dd>' + esc(t.created ? fmtTime(t.created) : '—') + '</dd>' +
+				'<dt>下载地址</dt><dd>' + esc(t.url || '自动路由') + '</dd>' +
+				'<dt>任务 ID</dt><dd>' + esc(t.id) + '</dd>' +
+			'</dl></details>' +
+		'</div>';
+	}
+
+	function paintTaskDetail(t) {
+		var body = $('ou-task-detail-body');
+		if (!body) return;
+		if (!t) { body.innerHTML = '<div class="ou-dialog-detail">该任务已被清理或删除。</div>'; return; }
+		if (taskDetailLastFp === detailFp(t)) return;
+		taskDetailLastFp = detailFp(t);
+		body.innerHTML = taskDetailHtml(t);
+		if (window.OUIcons) {
+			OUIcons.renderSegments($('task-detail-segments'), chunkStatesFor(t), { max: 96, height: 28 });
+			OUIcons.renderSparkline($('task-detail-spark'), speedHistory[t.id] || [t.speed_bps || 0], {});
 		}
-		var chunkBlock = total > 0
-			? '<div class="ou-chunk-panel">' +
-				'<div class="ou-chunk-head"><span>分块状态（已显示 ' + limit + ' / ' + total + '）</span>' +
-				'<span class="ou-chunk-legend"><i class="done"></i>完成 <i class="running"></i>传输中 <i class="pending"></i>等待</span></div>' +
-				'<div class="ou-chunk-grid">' + cells + '</div></div>'
-			: '<div class="ou-dialog-detail">该任务没有分块明细（旧任务或单流下载）。</div>';
-		return '<div class="ou-task-detail" id="ou-task-detail-body">' +
-			'<div class="ou-task-detail-grid">' +
-				'<div class="ou-task-detail-item"><span>类型</span><strong>' + esc(t.kind === 'plugin' ? '插件更新' : '固件下载') + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>状态</span><strong>' + esc(taskDisplayState(t)) + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>进度</span><strong>' + pct + '% · ' + esc(fmtSize(t.done)) + ' / ' + esc(fmtSize(t.total)) + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>实时速度</span><strong>' + esc(fmtSpeed(t.speed_bps)) + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>线程</span><strong>' + (t.segments || 0) + ' / ' + (t.workers || 0) + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>分块</span><strong>' + (t.chunks_done || 0) + ' / ' + (t.chunks_total || 0) + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>分块大小</span><strong>' + esc(t.chunk_size ? fmtSize(t.chunk_size) : '—') + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>传输中分块</span><strong>' + (t.chunks_running || 0) + '</strong></div>' +
-				'<div class="ou-task-detail-item"><span>原因 / 阶段</span><strong>' + esc(t.reason || '—') + '</strong></div>' +
-			'</div>' + chunkBlock + '</div>';
+	}
+
+	var taskDetailLastFp = '';
+	function detailFp(t) {
+		return [t.id, t.state, t.done, Math.round(Number(t.speed_bps) || 0), t.reason, t.chunk_states, t.chunks_running].join('|');
 	}
 
 	function showTaskDetail(id) {
 		stopTaskDetail();
-		var render = function (t) {
-			var body = $('ou-task-detail-body');
-			if (!body) return;
-			if (!t) {
-				body.innerHTML = '<div class="ou-dialog-detail">任务已被清理或删除。</div>';
-				return;
-			}
-			body.outerHTML = taskDetailHtml(t);
-		};
+		taskDetailId = id;
+		taskDetailLastFp = '';
 		ouDialog({
 			tone: 'primary',
 			eyebrow: '下载任务',
-			title: '任务详情',
+			title: '传输详情',
 			html: '<div class="ou-task-detail" id="ou-task-detail-body"><div class="ou-dialog-detail">正在读取任务...</div></div>',
 			alertOnly: true,
 			confirmText: '关闭',
@@ -1184,200 +1731,181 @@
 			onClose: stopTaskDetail
 		});
 		var refresh = function () {
-			ubus('list_tasks').then(function (r) {
-				var list = (r && r.tasks) || [];
+			if (!taskDetailId || taskDetailId !== id) return;
+			refreshTasks().then(function () {
+				if (taskDetailId !== id) return;
 				var task = null;
-				for (var i = 0; i < list.length; i++) {
-					if (list[i].id === id) { task = list[i]; break; }
-				}
-				render(task);
-			}).catch(function () { /* keep last snapshot */ });
+				for (var i = 0; i < lastTasks.length; i++) if (lastTasks[i].id === id) { task = lastTasks[i]; break; }
+				paintTaskDetail(task);
+			});
 		};
+		var cached = null;
+		for (var i = 0; i < lastTasks.length; i++) if (lastTasks[i].id === id) { cached = lastTasks[i]; break; }
+		if (cached) paintTaskDetail(cached);
 		refresh();
 		taskDetailTimer = setInterval(refresh, 2000);
 	}
 
-	function taskStateLabel(s) {
-		var m = {
-			running: '下载中', paused: '已暂停', done: '已完成',
-			failed: '失败', aborted: '已停止'
-		};
-		return m[s] || s || '未知';
-	}
-
-	// 插件任务在下载完成后还要校验与安装；用 reason 展示当前阶段，
-	// 避免任务表一直显示“下载中”。
-	function taskDisplayState(t) {
-		if (t && t.kind === 'plugin' && t.state === 'running') {
-			var reason = t.reason || '';
-			// 注意“安装包”是下载阶段的文案，不能因此误判为安装中；
-			// 只有“正在安装/安装插件包”才进入安装阶段。
-			if (reason.indexOf('正在安装') >= 0 || reason.indexOf('安装插件包') >= 0) return '安装中';
-			if (reason.indexOf('校验') >= 0) return '校验中';
-			return '下载中';
-		}
-		return taskStateLabel(t && t.state);
-	}
-
-	function fmtSpeed(bps) {
-		var n = Number(bps || 0);
-		if (n <= 0) return '—';
-		if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB/s';
-		return (n / 1024).toFixed(1) + ' KB/s';
-	}
-
-	function syncTaskButtons(active, anyRunning) {
-		var busy = !!active;
-		// 插件更新任务也占用后端操作锁，因此任何任务运行期间都不应
-		// 再启动新的固件下载；暂停/继续/取消仍只针对固件任务。
-		setBusy('btn-start-download', busy || !!anyRunning, '开始下载');
-		setBusy('btn-pause-download', active !== 'running', '暂停');
-		setBusy('btn-resume-download', active !== 'paused', '继续');
-		setBusy('btn-cancel-download', !busy, '取消');
-	}
-
-	var taskPluginRunning = false;
-
 	function renderTasks(list) {
-		var tbody = $('task-table').querySelector('tbody');
-		tbody.innerHTML = '';
-		var active = null;
-		var anyRunning = false;
-		var pluginRunning = false;
-		(list || []).forEach(function (t) {
-			var isPlugin = t.kind === 'plugin';
-			var running = t.state === 'running' || t.state === 'paused';
-			if (running) {
-				anyRunning = true;
-				if (isPlugin) pluginRunning = true;
-				// 固件下载控制按钮只跟随固件任务；插件任务由更新流程自动管理。
-				if (!isPlugin) active = t.state;
+		lastTasks = list || [];
+		tasksLoaded = true;
+		var active = null, anyRunning = false, pluginRunning = false;
+		var preferred = null;
+		// Prefer a firmware active task for control, fall back to active plugin task (shared global control).
+		lastTasks.forEach(function (t) {
+			if (!isTaskRunning(t)) return;
+			anyRunning = true;
+			if (t.kind === 'plugin') {
+				pluginRunning = true;
+				if (!preferred) preferred = t;
+			} else if (!preferred || (preferred && preferred.kind === 'plugin')) {
+				preferred = t;
 			}
-			var pct = t.total > 0 ? Math.min(100, Math.round(t.done / t.total * 100)) : 0;
-			var progress = (running)
-				? (pct + '% · ' + fmtSize(t.done) + ' / ' + fmtSize(t.total))
-				: (pct + '% · ' + fmtSize(t.done));
-			var kindChip = isPlugin
-				? '<span class="ou-task-kind plugin">插件更新</span>'
-				: '';
-			var meta = (t.chunks_total > 0)
-				? ('线程 ' + (t.segments || 0) + '/' + (t.workers || 0) +
-					' · 分块 ' + (t.chunks_done || 0) + '/' + t.chunks_total)
-				: '';
-			var infoBtn = '<button type="button" class="btn ou-btn ou-btn-default ou-task-info" data-id="' +
-				esc(t.id) + '"><span>详情</span></button>';
-			var action = infoBtn + (isPlugin && running
-				? '<span class="ou-time-text">自动更新中</span>'
-				: '<button type="button" class="btn ou-btn ou-btn-danger ou-task-del" data-id="' + esc(t.id) + '"><span>删除</span></button>');
-			var tr = document.createElement('tr');
-				tr.innerHTML = '<td><div class="ou-file-cell"><span class="ou-file-text">' + esc(t.name) + '</span>' + kindChip + '</div></td>' +
-				'<td data-label="状态"><span class="ou-badge-size">' + esc(taskDisplayState(t)) + ' · ' + esc(progress) + '</span>' +
-				(meta ? '<span class="ou-task-meta">' + esc(meta) + '</span>' : '') + '</td>' +
-				'<td data-label="速度"><span class="ou-time-text">' + esc(fmtSpeed(t.speed_bps)) + '</span></td>' +
-				'<td data-label="原因"><span class="ou-time-text">' + esc(t.reason || '—') + '</span></td>' +
-				'<td data-label="操作" style="text-align:right">' + action + '</td>';
-			var del = tr.querySelector('.ou-task-del');
-			if (del) del.addEventListener('click', function () { deleteTask(t.id, t.state); });
-			var info = tr.querySelector('.ou-task-info');
-			if (info) info.addEventListener('click', function () { showTaskDetail(t.id); });
-			tbody.appendChild(tr);
 		});
-		if (!list || !list.length) {
-			tbody.innerHTML = '<tr><td colspan="5" class="ou-empty">暂无下载任务</td></tr>';
-		}
+		lastControlTask = preferred;
+		active = preferred ? preferred.state : null;
 		taskActive = active;
-		syncTaskButtons(active, anyRunning);
-		// 插件更新任务刚结束（完成/失败/崩溃收敛）时，把状态同步到插件卡片与诊断层，
-		// 避免任务已结束而其他面板还停在“更新中”。
+		renderTaskList();
+		renderLiveTelemetry(lastTasks);
+		syncTaskButtons();
+		updateHeroTelemetry();
+
 		if (taskPluginRunning && !pluginRunning) {
 			ubus('get_plugin_status').then(function (st) {
 				if (typeof renderPluginStatus === 'function') renderPluginStatus(st);
-			}).catch(function () { /* 尽力刷新，不阻断任务列表 */ });
+			}).catch(function () {});
 			loadStates();
 			setTimeout(refreshTasks, 1200);
 		}
 		taskPluginRunning = pluginRunning;
-		// 任意运行中的任务都需要刷新列表（插件任务没有暂停/取消按钮，
-		// 但必须持续展示下载/安装阶段和最终状态）。
-		if (anyRunning && !taskTimer) {
-			taskTimer = setInterval(refreshTasks, 3000);
-		} else if (!anyRunning && taskTimer) {
-			clearInterval(taskTimer);
-			taskTimer = null;
-		}
 	}
 
+	var lastTaskStatus = null;
 	function refreshTasks() {
-		return ubus('list_tasks').then(function (r) {
-			renderTasks(r && r.tasks ? r.tasks : []);
+		if (tasksInFlight) return Promise.resolve(lastTasks);
+		tasksInFlight = true;
+		var hasRunning = false;
+		for (var i = 0; i < lastTasks.length; i++) {
+			if (lastTasks[i] && lastTasks[i].state === 'running') { hasRunning = true; break; }
+		}
+		var needStatus = !pollTimer && (hasRunning || !tasksLoaded);
+		return Promise.all([
+			ubus('list_tasks'),
+			needStatus ? ubus('get_status').catch(function () { return null; }) : Promise.resolve(null),
+			ubus('get_plugin_status').catch(function () { return null; })
+		]).then(function (rs) {
+			// 恢复成功时自动清除此前的连续读取失败提示（不影响手动操作提示）
+			if (taskFailCount >= 3) hint('task-hint', '', '');
+			taskFailCount = 0;
+			var r = rs[0];
+			var list = r && r.tasks ? r.tasks : [];
+			if (rs[1]) lastTaskStatus = rs[1];
+			renderTasks(mergeLiveSnapshots(list, lastTaskStatus, rs[2]));
+			return lastTasks;
 		}).catch(function (e) {
-			hint('task-hint', ' 任务列表读取失败: ' + e.message, 'err');
+			// 轮询偶发一次瞬断（切后台、Wi-Fi/隧道抖动、rpcd reload）是常态：
+			// 连续失败满 3 次（约 6 秒）才提示，网络类错误用警告样式说明正在自动重试。
+			taskFailCount++;
+			if (taskFailCount >= 3) {
+				if (e && e.transient) {
+					hint('task-hint', '任务列表暂时连不上（服务重启或网络波动），正在自动重试…', 'warn');
+				} else {
+					hint('task-hint', '任务列表读取失败: ' + (e && e.message ? e.message : '未知错误'), 'err');
+				}
+			}
+			return lastTasks;
+		}).finally(function () {
+			tasksInFlight = false;
 		});
 	}
 
 	function taskCommand(method, label) {
+		if (taskCommandInFlight) {
+			hint('task-hint', '上一条控制指令仍在执行，请稍候', 'warn');
+			return Promise.resolve(false);
+		}
+		taskCommandInFlight = method;
+		syncTaskButtons();
+		var btnId = method === 'pause_download' ? 'btn-pause-download' : method === 'resume_download' ? 'btn-resume-download' : 'btn-cancel-download';
+		setBusy(btnId, true, label === '停止' || label === '取消' ? '停止' : label);
 		return ubus(method).then(function (r) {
-			if (r && r.ok === false) hint('task-hint', ' ' + (r.error || (label + '失败')), 'err');
-			else hint('task-hint', ' ' + label + '已生效', 'ok');
-			return refreshTasks();
+			if (r && r.ok === false) hint('task-hint', r.error || (label + '未生效'), 'err');
+			else hint('task-hint', label === '停止' ? '已发送停止指令，断点已保留' : (label + '指令已生效'), label === '停止' ? 'warn' : 'ok');
+			return true;
 		}).catch(function (e) {
-			hint('task-hint', ' ' + label + '请求失败: ' + e.message, 'err');
+			hint('task-hint', label + '请求失败: ' + e.message, 'err');
+			return false;
+		}).finally(function () {
+			taskCommandInFlight = null;
+			setBusy('btn-pause-download', false, '暂停');
+			setBusy('btn-resume-download', false, '继续');
+			setBusy('btn-cancel-download', false, '停止');
+			syncTaskButtons();
+			setTimeout(refreshTasks, 120);
+			setTimeout(refreshTasks, 600);
 		});
 	}
 
 	function startDownload() {
 		try { window.H5000MOTA.assertReady(); }
 		catch (e) { hint('task-hint', e.message, 'warn'); return; }
+		if (taskStartInFlight) return;
+		taskStartInFlight = true;
 		setBusy('btn-start-download', true, '启动中...');
+		syncTaskButtons();
 		snapshotStatus().then(function () {
 			pollFilter = true;
 			return ubus('start_download');
 		}).then(function (r) {
 			if (r && r.ok === false) {
-				hint('task-hint', ' ' + (r.error || '下载未能启动'), 'err');
+				pollFilter = false;
+				hint('task-hint', r.error || '下载未能启动', 'err');
 				return refreshTasks();
 			}
-			hint('task-hint', ' 下载任务已启动', 'ok');
+			hint('task-hint', '下载任务已启动（未启用刷写）', 'ok');
 			$('card-progress').style.display = '';
-			pollUpgrade();
+			pollUpgrade('download');
 			return refreshTasks();
 		}).catch(function (e) {
-			hint('task-hint', ' 启动下载失败: ' + e.message, 'err');
+			pollFilter = false;
+			hint('task-hint', '启动下载失败: ' + e.message, 'err');
 			return refreshTasks();
+		}).finally(function () {
+			taskStartInFlight = false;
+			syncTaskButtons();
 		});
 	}
 
 	function deleteTask(id, state) {
-		var busy = (state === 'running' || state === 'paused');
-		if (busy) {
+		if (state === 'running' || state === 'paused') {
 			ouAlert({
 				tone: 'warning',
 				eyebrow: '任务管理',
 				title: '任务仍在进行中',
-				message: '请先点击「取消」停止任务，再删除历史记录。',
-				detail: id
+				message: '请先点击「停止」结束任务，再删除历史记录。停止会保留断点，删除则清理记录。',
+				confirmText: '知道了'
 			});
 			return;
 		}
 		ouConfirm({
 			tone: 'danger',
 			eyebrow: '任务管理',
-			title: '删除下载任务',
-			message: '删除后不可恢复；若已无「已完成」记录，会一并清理临时固件文件。',
-			detail: id,
-			confirmText: '删除任务'
+			title: '删除这条任务记录？',
+			message: '删除后不可恢复；若已无已完成固件记录，会一并清理对应临时固件文件。',
+			confirmText: '删除'
 		}).then(function (ok) {
 			if (!ok) return;
 			ubus('delete_task', { id: id }).then(function (r) {
 				if (r && r.ok) {
-					hint('task-hint', ' 已删除任务 ' + id +
-						(r.files_removed ? '（清理 ' + r.files_removed + ' 个临时文件）' : ''), 'ok');
+					delete speedHistory[id];
+					taskListFingerprint = '';
+					hint('task-hint', '已删除任务记录', 'ok');
 				} else {
-					hint('task-hint', ' ' + (r && r.error ? r.error : '删除失败'), 'err');
+					hint('task-hint', (r && r.error) ? r.error : '删除失败', 'err');
 				}
 				return refreshTasks();
 			}).catch(function (e) {
-				hint('task-hint', ' 删除失败: ' + e.message, 'err');
+				hint('task-hint', '删除失败: ' + e.message, 'err');
 			});
 		});
 	}
@@ -1391,7 +1919,7 @@
 			if (!r.backups || !r.backups.length) {
 				tbody.innerHTML = '<tr><td colspan="4" class="ou-empty">' +
 					'<div class="ou-empty-box">' +
-					'<svg class="ou-empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>' +
+					slotHtml('archive', 'ou-empty-icon') +
 					'<div class="ou-empty-title">暂无历史配置备份</div>' +
 					'<div class="ou-empty-sub">升级前后系统将自动创建快照，您也可以点击上方「创建备份」快速保存</div>' +
 					'</div></td></tr>';
@@ -1401,12 +1929,12 @@
 			r.backups.forEach(function (b) {
 				var tr = document.createElement('tr');
 				tr.innerHTML = '<td><div class="ou-file-cell">' +
-					'<svg class="ou-file-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>' +
+					slotHtml('file', 'ou-file-svg') +
 					'<span class="ou-file-text">' + esc(b.name) + '</span></div></td>' +
 					'<td><span class="ou-badge-size">' + fmtSize(b.size) + '</span></td>' +
 					'<td><span class="ou-time-text">' + fmtTime(b.mtime) + '</span></td>' +
 					'<td style="text-align:right"><button type="button" class="btn ou-btn ou-btn-danger ou-del-btn" data-path="' + esc(b.path) + '">' +
-					'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+					slotHtml('trash') +
 					'<span>删除</span></button></td>';
 				tr.querySelector('.ou-del-btn').addEventListener('click', function () { deleteBackup(b.path); });
 				tbody.appendChild(tr);
@@ -2015,8 +2543,20 @@
 
 		lv.innerHTML = head + '<div class="ou-log-lines">' +
 			(rows.length ? rows.join('') : '<div class="ou-log-empty">暂无日志</div>') + '</div>';
-		lv.scrollTop = lv.scrollHeight;
 		applyLogFilter();
+		lv.scrollTop = lv.scrollHeight;
+		var rowNodes = lv.querySelectorAll('.ou-log-line:not([hidden]), .ou-log-json:not([hidden])');
+		var tbEl = lv.querySelector('.ou-log-toolbar');
+		var tbH = tbEl ? tbEl.getBoundingClientRect().height : 0;
+		// Align a complete row's top right under the sticky toolbar (never mid-row).
+		var maxScroll = lv.scrollHeight - lv.clientHeight;
+		var bestScroll = -1;
+		for (var m2 = rowNodes.length - 1; m2 >= 0; m2--) {
+			var rowTop = rowNodes[m2].getBoundingClientRect().top - lv.getBoundingClientRect().top + lv.scrollTop;
+			var sc = rowTop - tbH - 6;
+			if (sc <= maxScroll + 1 && sc >= 0) { bestScroll = Math.min(maxScroll, Math.max(0, sc)); break; }
+		}
+		if (bestScroll >= 0) lv.scrollTop = bestScroll;
 	}
 
 	function applyLogFilter() {
@@ -2098,10 +2638,14 @@
 	/* ---------------- 插件自身版本与更新 ---------------- */
 
 	var pluginStatusTimer = null;
+	var pluginBackendWaitTimer = null;
+	var pluginAutoReloadTimer = null;
 	var pluginBaseline = { pid: null, ts: 0 };
 	var pluginFresh = false;
 	var pluginTicks = 0;
 	var lastPluginCheck = null;
+	var pluginAutoReloadArmed = false;   // only true for an update initiated in this page session
+	var pluginUpdateInFlight = false;
 
 	function pluginBadge(text, cls) {
 		var b = $('plugin-badge');
@@ -2132,47 +2676,181 @@
 		return v.charAt(0) === 'v' ? v : 'v' + v;
 	}
 
-	// 当前页面模板写入的静态资源版本戳（style.css?v=）。
-	// 自更新安装后新的版本文件会变化，可据此判断页面是否仍在用旧资源。
+	// 当前页面模板写入的 LuCI 资源缓存戳（data-asset-stamp / style.css?v=）。
 	function assetVersion() {
-		var link = document.querySelector('link[href*="online-upgrade/style.css?v="]') ||
-			document.querySelector('script[src*="online-upgrade/app.js?v="]');
+		var box = document.querySelector('.ou-container[data-asset-stamp]');
+		var v = box ? box.getAttribute('data-asset-stamp') : '';
+		if (v) return v;
+		var link = document.querySelector('link[href*="style.css?v="]') ||
+			document.querySelector('script[src*="app.js?v="]');
 		var url = link ? (link.href || link.src || '') : '';
 		var m = url.match(/[?&]v=([^&]+)/);
 		return m ? decodeURIComponent(m[1]) : '';
 	}
 
+	function clearPluginReloadTimers() {
+		if (pluginBackendWaitTimer) { clearInterval(pluginBackendWaitTimer); pluginBackendWaitTimer = null; }
+		if (pluginAutoReloadTimer) { clearTimeout(pluginAutoReloadTimer); pluginAutoReloadTimer = null; }
+	}
+
+	// 带防缓存查询参数的硬刷新：绕过浏览器/代理对 LuCI HTML 与模板的缓存，
+	// 同时让 uhttpd 重新按新资源戳输出 style.css / icons.js / app.js。
+	function hardRefreshPage() {
+		var ts = String(Date.now());
+		try {
+			var url = new URL(window.location.href);
+			url.searchParams.set('_ou_v', ts);
+			url.searchParams.set('_ou_t', ts);
+			window.location.replace(url.toString());
+		} catch (e) {
+			var href = window.location.href.split('#')[0];
+			href += (href.indexOf('?') >= 0 ? '&' : '?') + '_ou_t=' + ts;
+			window.location.replace(href);
+		}
+	}
+
+	function updateCacheStampRow(backendStamp) {
+		var el = $('plugin-cache-stamp');
+		if (!el) return;
+		var pv = assetVersion();
+		var bv = backendStamp || '';
+		el.textContent = bv || pv || '—';
+		el.title = '后端安装资源戳: ' + (bv || '未知') + '\n当前页面加载的资源戳: ' + (pv || '未知') +
+			(pv && bv && pv !== bv ? '\n（不一致：磁盘文件已更新，页面仍是旧资源）' : '（一致）');
+	}
+
+	function setCacheBanner(on, backendStamp) {
+		var b = $('ou-cache-banner');
+		if (!b) return;
+		showBtn('ou-cache-banner', !!on);
+		if (on) {
+			var txt = $('ou-cache-banner-text');
+			if (txt) txt.textContent = '检测到插件文件已更新（当前页面缓存戳与新版不一致），加载新版界面后即可使用最新功能。';
+		}
+	}
+
+	function checkAssetFreshness(info) {
+		if (!info) return;
+		var cv = info.cache_version || '';
+		updateCacheStampRow(cv);
+		var pv = assetVersion();
+		if (pv && cv && pv !== cv && !pluginUpdateInFlight) {
+			setCacheBanner(true, cv);
+		} else if (!cv || !pv || pv === cv) {
+			setCacheBanner(false);
+		}
+	}
+
+	function renderAutoReloadCountdown(backendStamp, secs) {
+		clearTimeout(pluginAutoReloadTimer);
+		pluginAutoReloadTimer = null;
+		if (secs <= 0) {
+			hardRefreshPage();
+			return;
+		}
+		pluginHint('插件已更新，后台服务已就绪。当前页面仍是旧资源（缓存戳不一致），' + secs + ' 秒后自动加载新版界面。', 'ok');
+		var hintEl = $('plugin-hint');
+		if (hintEl) {
+			var a = document.createElement('a');
+			a.id = 'plugin-autoreload-cancel';
+			a.href = '#';
+			a.textContent = ' 取消自动刷新';
+			a.style.marginLeft = '8px';
+			a.style.fontWeight = '600';
+			a.style.textDecoration = 'underline';
+			a.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				clearPluginReloadTimers();
+				pluginHint('已取消自动刷新；需要切换新版界面时请手动点击「立即加载新版」。', 'warn');
+			});
+			hintEl.appendChild(a);
+		}
+		pluginAutoReloadTimer = setTimeout(function () {
+			renderAutoReloadCountdown(backendStamp, secs - 1);
+		}, 1000);
+	}
+
 	function refreshPluginAfterUpdate(result, ts) {
 		var r = result || {};
+		clearPluginReloadTimers();
 		setPluginProgress(100, true);
-		pluginBadge('已更新', 'ok');
-		pluginHint(r.message || '插件已更新完成，刷新页面即可加载新界面；无需重启路由器', 'ok');
-		setText('plugin-current', pluginVersionText(r.installed_version || r.to || ''));
 		setText('plugin-latest', r.to ? 'v' + r.to : '—');
 		setText('plugin-checked', fmtTime(ts));
 		showBtn('btn-plugin-update', false);
-		showBtn('btn-plugin-reload', true);
+		showBtn('btn-plugin-reload', false);
 		lastPluginCheck = null;
 
-		// 重新读取安装后的本地版本；同时对比模板资源版本与后端版本戳。
-		// 若不一致，明确提示刷新页面，避免仍显示更新前的旧界面状态。
-		ubus('plugin_info').then(function (info) {
-			if (info && info.local) {
-				setText('plugin-current', pluginVersionText(info.local.display));
-			}
-			if (info) {
-				setText('plugin-env', (info.manager || '未检测到包管理器') + ' · ' +
-					(info.pkg_arch || info.arch || '未知架构'));
-			}
-			var pageVer = assetVersion();
-			var installedVer = info && info.cache_version;
-			if (pageVer && installedVer && pageVer !== installedVer) {
-				pluginHint('插件已更新到 ' + pluginVersionText(installedVer || r.to) +
-					'；当前页面资源仍是 v' + pageVer +
-					'，请刷新页面后新界面才会生效。', 'warn');
-			}
-		}).catch(function () { /* 版本读取失败不影响“已更新”终态 */ });
+		if (!pluginAutoReloadArmed) {
+			// 非本次会话发起的旧 done 状态：绝不自动重载，仅提示状态与缓存戳。
+			pluginBadge('已更新', 'ok');
+			setText('plugin-current', pluginVersionText(r.installed_version || r.to || ''));
+			pluginHint(r.message || '插件已更新完成。', 'ok');
+			ubus('plugin_info').then(function (info) {
+				if (info) {
+					setText('plugin-current', pluginVersionText(info.local && info.local.display || ''));
+					checkAssetFreshness(info);
+					if (assetVersion() && info.cache_version && assetVersion() !== info.cache_version) {
+						showBtn('btn-plugin-reload', true);
+						pluginHint('插件已更新到 ' + pluginVersionText(info.local && info.local.display) +
+							'，但当前页面仍是更新前加载的资源；点击「立即加载新版」即可切换。', 'warn');
+					}
+				}
+			}).catch(function () {});
+			refreshTasks();
+			return;
+		}
 
+		// 本次会话主动发起的自更新：postinst 会 reload rpcd 与 uhttpd 并清理 LuCI 缓存，
+		// 先等待后台 RPC 恢复可达，再按“页面缓存戳 vs 磁盘资源戳”决定是否倒计时刷新。
+		pluginAutoReloadArmed = false;
+		pluginBadge('已安装 · 恢复服务中', 'update');
+		pluginHint('安装完成，正在等待后台服务重载并刷新 LuCI 缓存（通常 2~5 秒）...', '');
+		var waited = 0;
+		function probeReady() {
+			waited += 1;
+			ubus('plugin_info').then(function (info) {
+				if (!info || !info.cache_version) {
+					if (waited < 40) return;
+				}
+				clearInterval(pluginBackendWaitTimer);
+				pluginBackendWaitTimer = null;
+				pluginUpdateInFlight = false;
+				if (!info) {
+					pluginBadge('已更新', 'ok');
+					pluginHint('插件包已写入，可点击「立即加载新版」加载最新界面。', 'warn');
+					showBtn('btn-plugin-reload', true);
+					refreshTasks();
+					return;
+				}
+				pluginBadge('已更新', 'ok');
+				setText('plugin-current', pluginVersionText(info.local && info.local.display || r.installed_version || r.to));
+				setText('plugin-env', (info.manager || '') + ' · ' + (info.pkg_arch || info.arch || ''));
+				setCacheBanner(false);
+				updateCacheStampRow(info.cache_version);
+				var pv = assetVersion(), cv = info.cache_version || '';
+				if (pv && cv && pv !== cv) {
+					showBtn('btn-plugin-reload', true);
+					renderAutoReloadCountdown(cv, 6);
+				} else {
+					pluginHint('插件已更新到 ' + pluginVersionText(info.local && info.local.display || r.to) +
+						'，且当前页面资源缓存戳与磁盘一致，无需刷新。', 'ok');
+					showBtn('btn-plugin-reload', false);
+				}
+				refreshTasks();
+			}).catch(function () {
+				// rpcd / uhttpd reload 期间短暂连接失败属于预期，继续有限重试
+				if (waited >= 40) {
+					clearInterval(pluginBackendWaitTimer);
+					pluginBackendWaitTimer = null;
+					pluginUpdateInFlight = false;
+					pluginBadge('已安装 · 待刷新', 'warn');
+					pluginHint('安装包已写入，后台服务仍在恢复。稍后点击「立即加载新版」即可加载新界面。', 'warn');
+					showBtn('btn-plugin-reload', true);
+				}
+			});
+		}
+		pluginBackendWaitTimer = setInterval(probeReady, 1500);
+		probeReady();
 		refreshTasks();
 	}
 
@@ -2222,6 +2900,7 @@
 				'<span class="ou-plugin-asset-sub">固定读取稳定 Release，按 ' + esc(info.manager || '包管理器') +
 				' 与本机 ' + esc(info.pkg_arch || '架构') + ' 选择安装包。</span>';
 		}
+		checkAssetFreshness(info);
 		if (!info.supported) {
 			pluginBadge('环境不支持', 'err');
 			pluginHint(info.reason || '当前环境无法自动更新插件', 'err');
@@ -2283,19 +2962,21 @@
 	}
 
 	function renderPluginStatus(st) {
-		if (!st || st.state === 'idle') return false;
+		if (!st || st.state === 'idle') { showBtn('btn-plugin-update', false); showBtn('btn-plugin-reload', false); return false; }
 		var state = st.state;
 		var active = state === 'checking' || state === 'updating' ||
-			state === 'downloading' || state === 'verifying' || state === 'installing';
+			state === 'downloading' || state === 'paused' || state === 'verifying' || state === 'installing';
 
+		pluginUpdateInFlight = (state === 'updating' || state === 'downloading' || state === 'verifying' || state === 'installing');
 		if (active) {
 			setPluginProgress(st.pct || 0, true);
 			var label = state === 'checking' ? '检查中' :
 				state === 'downloading' ? '下载中' :
+					state === 'paused' ? '已暂停' :
 				state === 'verifying' ? '校验中' :
 				state === 'installing' ? '安装中' : '更新中';
-			pluginBadge(label, 'update');
-			var note = st.msg || label;
+			pluginBadge(label, state === 'paused' ? 'warn' : 'update');
+			var note = state === 'paused' ? (st.msg || '下载已暂停；可在下载任务区点击「继续」或「停止」') : (st.msg || label);
 			// 软件包管理器可能卡在数据库锁或等待仓库索引。进程没退出时
 			// 后端无法判定失败，这里按时间给出可操作的排查提示。
 			var age = Math.floor(Date.now() / 1000) - (st.ts || 0);
@@ -2334,12 +3015,16 @@
 			setPluginProgress(st.pct || 0, true);
 			pluginBadge(st.interrupted ? '更新已中断' : '更新失败', 'err');
 			pluginHint(st.error || st.msg || '插件更新失败', 'err');
-			if (lastPluginCheck && lastPluginCheck.update_available) {
+			if (st.interrupted) {
+				// Re-running update rechecks Release and resumes the same validator-matching sidecar.
+				showBtn('btn-plugin-update', true);
+				setBusy('btn-plugin-update', false, '继续下载');
+				pluginBadge('已停止 · 断点保留', 'warn');
+				pluginHint(st.error || st.msg || '更新已停止，断点已保存，可直接继续下载。', 'warn');
+			} else if (lastPluginCheck && lastPluginCheck.update_available) {
 				showBtn('btn-plugin-update', true);
 			} else {
 				showBtn('btn-plugin-update', false);
-				// 中断后本地检查结果可能已过期，引导重新检查一次。
-				if (st.interrupted) showBtn('btn-plugin-check', true);
 			}
 			refreshTasks();
 			return false;
@@ -2370,6 +3055,9 @@
 	}
 
 	function runPluginCheck() {
+		clearPluginReloadTimers();
+		pluginAutoReloadArmed = false;
+		setCacheBanner(false);
 		setBusy('btn-plugin-check', true, '检查中...');
 		setBusy('btn-plugin-update', true, '更新插件');
 		showBtn('btn-plugin-update', false);
@@ -2407,11 +3095,15 @@
 			tone: 'primary',
 			eyebrow: '插件更新',
 			title: '更新插件到 v' + to,
-			message: '当前版本：' + from + '\n更新只替换插件本身，不会重启路由器；完成后刷新页面即可。',
+			message: '当前版本：' + from + '\n更新只替换插件本身，不会重启路由器；完成后自动检查 LuCI 资源缓存戳并加载新版界面（可随时取消）。',
 			detail: r.asset.name + '\nSHA256: ' + (r.asset.sha256 || '').substring(0, 16) + '...',
 			confirmText: '开始更新'
 		}).then(function (ok) {
 			if (!ok) return;
+			clearPluginReloadTimers();
+			pluginAutoReloadArmed = true;
+			pluginUpdateInFlight = true;
+			setCacheBanner(false);
 			setBusy('btn-plugin-check', true, '检查插件更新');
 			setBusy('btn-plugin-update', true, '启动中...');
 			showBtn('btn-plugin-update', false);
@@ -2863,6 +3555,14 @@
 	/* ---------------- 初始化 ---------------- */
 
 	function boot() {
+		if (window.OUIcons) {
+			OUIcons.mountIcons(document);
+			OUIcons.renderRebootGraphic($('reboot-graphic-mount'));
+			OUIcons.renderHero($('hero-telemetry'), { mode: 'idle', pct: 0, lanes: 6, label: '多连接引擎就绪' });
+			OUIcons.renderRing($('task-live-ring'), 0, { tone: 'muted', label: '就绪' });
+			OUIcons.renderSegments($('task-live-segments'), '', { max: 32, height: 20 });
+			OUIcons.renderSparkline($('task-speed-spark'), [], {});
+		}
 		window.H5000MOTA.init(ubus, function () {
 			lastCheck = null;
 			return ubus('get_config').then(function (r) {
@@ -2880,7 +3580,7 @@
 		btn.addEventListener('click', function () {
 			var show = field.type === 'password';
 			field.type = show ? 'text' : 'password';
-			btn.textContent = show ? '隐藏' : '显示';
+			var lbl = btn.querySelector('.btn-label'); if (lbl) lbl.textContent = show ? '隐藏' : '显示';
 		});
 	})();
 		$('btn-upgrade').addEventListener('click', function () { startUpgrade(false); });
@@ -2896,15 +3596,48 @@
 		$('btn-apply-asset').addEventListener('click', applyAsset);
 		$('btn-save-config').addEventListener('click', saveConfig);
 		$('btn-refresh-log').addEventListener('click', refreshLog);
+		var logTgl = $('btn-toggle-log');
+		if (logTgl) logTgl.addEventListener('click', function () {
+			var lc = $('card-log');
+			if (!lc) return;
+			var open = !lc.classList.contains('is-expanded');
+			lc.classList.toggle('is-expanded', open);
+			logTgl.setAttribute('aria-expanded', open ? 'true' : 'false');
+			var lbl = logTgl.querySelector('.btn-label');
+			if (lbl) lbl.textContent = open ? '收起' : '展开';
+		});
 		$('btn-clear-log').addEventListener('click', clearLog);
+		$('btn-refresh-tasks').addEventListener('click', refreshTasks);
+		$('btn-task-more').addEventListener('click', function () { taskExpanded = !taskExpanded; renderTaskList(); });
+		document.querySelector('.ou-filter-group').addEventListener('click', function (e) {
+			var el = e.target;
+			while (el && !el.hasAttribute('data-task-filter')) el = el.parentElement;
+			if (!el || el === this) return;
+			taskFilter = el.getAttribute('data-task-filter');
+			taskExpanded = false;
+			renderTaskList();
+		});
+		$('task-list').addEventListener('click', function (e) {
+			var el = e.target;
+			while (el && el !== this && !el.hasAttribute('data-act')) el = el.parentElement;
+			if (!el || el === this) return;
+			var id = el.getAttribute('data-task-id');
+			var t = null;
+			for (var i = 0; i < lastTasks.length; i++) if (lastTasks[i].id === id) { t = lastTasks[i]; break; }
+			if (!t) return;
+			if (el.getAttribute('data-act') === 'detail') showTaskDetail(id);
+			else if (el.getAttribute('data-act') === 'delete') deleteTask(id, t.state);
+		});
 		$('btn-start-download').addEventListener('click', startDownload);
 		$('btn-pause-download').addEventListener('click', function () { taskCommand('pause_download', '暂停'); });
 		$('btn-resume-download').addEventListener('click', function () { taskCommand('resume_download', '继续'); });
-		$('btn-cancel-download').addEventListener('click', function () { taskCommand('cancel_download', '取消'); });
-		$('btn-reload').addEventListener('click', function () { location.reload(); });
+		$('btn-cancel-download').addEventListener('click', function () { taskCommand('cancel_download', '停止'); });
+		$('btn-reload').addEventListener('click', function () { hardRefreshPage(); });
 		$('btn-plugin-check').addEventListener('click', runPluginCheck);
 		$('btn-plugin-update').addEventListener('click', runPluginUpdate);
-		$('btn-plugin-reload').addEventListener('click', function () { location.reload(); });
+		$('btn-plugin-reload').addEventListener('click', function () { clearPluginReloadTimers(); hardRefreshPage(); });
+		$('btn-cache-reload') && $('btn-cache-reload').addEventListener('click', function () { clearPluginReloadTimers(); hardRefreshPage(); });
+		$('btn-cache-dismiss') && $('btn-cache-dismiss').addEventListener('click', function () { setCacheBanner(false); });
 		$('evidence-toggle').addEventListener('click', function () {
 			setEvidenceExpanded(!$('check-evidence').classList.contains('is-open'));
 		});
@@ -2929,6 +3662,10 @@
 
 		refreshLog();
 		// 模块数据在打开面板时加载；定制版不启用通用插件自升级。
+		// 纯本地资源戳对比：若通过 SSH 或外部包管理器升级了插件，提示加载新版界面（不自动刷新）
+		ubus('plugin_info').then(function (info) {
+			if (info && !pluginUpdateInFlight) checkAssetFreshness(info);
+		}).catch(function () {});
 		ubus('get_sysinfo').then(renderSysinfo).catch(function () { setText('cur-ver', '读取失败'); });
 		ubus('get_config').then(function (r) {
 			fillConfig(r.settings || {});
@@ -2937,6 +3674,8 @@
 			hint('config-hint', ' 读取配置失败: ' + e.message, 'err');
 		});
 		refreshTasks();
+		taskTimer = setInterval(function () { if (!document.hidden) refreshTasks(); }, 2000);
+		document.addEventListener('visibilitychange', function () { if (!document.hidden) { taskFailCount = 0; refreshTasks(); } });
 
 		// 若已有任务在运行（例如升级途中刷新了页面），恢复对应的界面状态
 		ubus('get_status').then(function (st) {
@@ -2947,8 +3686,13 @@
 			if (st.stage === 'flashing') { showRebootOverlay(); return; }
 			if (st.stage === 'downloading' || st.stage === 'paused' || st.stage === 'downloaded' ||
 				st.stage === 'saving' || st.stage === 'backing_up' || st.stage === 'backup_done') {
+				if (st.stage === 'downloaded' && st.result && st.result.firmware) {
+					$('card-progress').classList.add('is-download-only');
+					renderProgress(st);
+					return;
+				}
 				renderProgress(st);
-				pollUpgrade();
+				pollUpgrade('auto');
 			}
 		}).catch(function () {});
 	}

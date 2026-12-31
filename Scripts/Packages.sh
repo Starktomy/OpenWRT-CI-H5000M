@@ -227,6 +227,53 @@ if [[ "${WRT_CONFIG:-}" == *modem-pro ]]; then
 		# 清掉可能混入的 Rust 构建产物（体积大且会污染 feed 索引）
 		find "$MODEM_PRO_FEED/modem-pro" -name target -type d -prune -exec rm -rf {} + 2>/dev/null
 
+		# 只改宿主构建分支。使用外部脚本避免 make 二次展开和 staging_dir/host 的 Cargo。
+		python3 - "$MODEM_PRO_FEED/modem-pro/Makefile" <<'PY'
+import io
+import re
+import sys
+
+path = sys.argv[1]
+src = io.open(path, encoding='utf-8').read()
+
+if 'MODEM_PRO_RUSTUP_HOOK' in src:
+    print('modem-pro: MODEM_PRO_RUSTUP_HOOK 已注入，跳过')
+    sys.exit(0)
+
+anchor = 'else ifeq ($(MODEM_PRO_HOST_RUST),1)'
+start = src.find(anchor)
+if start < 0:
+    sys.exit('ERROR: modem-pro Makefile 缺少 MODEM_PRO_HOST_RUST=1 分支，上游结构已变更')
+end = src.find('\nelse\n', start + len(anchor))
+if end < 0:
+    sys.exit('ERROR: modem-pro Makefile 未找到 MODEM_PRO_HOST_RUST=1 分支的结束 else')
+
+new_block = r'''  # MODEM_PRO_RUSTUP_HOOK（CI 注入：调用独立脚本绑定 rustup 工具链，避免 make 多层展开吞 $$）
+  define MODEMD/Compile
+	+sh "$(CURDIR)/modem-pro-rustup-build.sh" "$(PKG_BUILD_DIR)" "$(MODEM_PRO_RUST_TARGET)" "$(MODEM_PRO_CARGO_TARGET_DIR)" "$(PKG_VERSION)-$(PKG_RELEASE)" "$(PKG_INSTALL_DIR)" "$(TARGET_CC_NOCACHE)" "$(firstword $(TARGET_AR))"
+  endef'''
+
+patched_region, n = re.subn(
+    r'(?ms)^[ \t]*define MODEMD/Compile\b.*?^[ \t]*endef[ \t]*$',
+    lambda _m: new_block,
+    src[start:end],
+)
+if n != 1:
+    sys.exit('ERROR: modem-pro Makefile 的 MODEMD/Compile 匹配数量为 %d（期望 1），上游结构已变更' % n)
+
+patched = src[:start] + patched_region + src[end:]
+io.open(path, 'w', encoding='utf-8', newline='\n').write(patched)
+print('modem-pro: 已注入 MODEM_PRO_RUSTUP_HOOK（独立脚本绑定 rustup cargo/rustc + rust-lld）')
+PY
+
+		MODEM_PRO_SCRIPT_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/modem-pro-rustup-build.sh"
+		if [ ! -f "$MODEM_PRO_SCRIPT_SRC" ]; then
+			echo "::error title=Modem Pro build script missing::缺少 $MODEM_PRO_SCRIPT_SRC"
+			exit 1
+		fi
+		cp "$MODEM_PRO_SCRIPT_SRC" "$MODEM_PRO_FEED/modem-pro/modem-pro-rustup-build.sh"
+		chmod 0755 "$MODEM_PRO_FEED/modem-pro/modem-pro-rustup-build.sh"
+
 		MODEM_PRO_FEEDS_CONF="../feeds.conf"
 		if [ ! -f "$MODEM_PRO_FEEDS_CONF" ]; then
 			MODEM_PRO_FEEDS_CONF="../feeds.conf.default"

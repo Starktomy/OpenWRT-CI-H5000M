@@ -1,4 +1,12 @@
-# Upstream synchronization — 2026-12-16
+# Upstream synchronization — 2026-12-31
+
+- [Modem Pro](https://github.com/LianXia233/H5000M-CI-Qmodem/commit/c0f4aa9568a4b40a8d21ca08745fff97d4c45d39) uses a separate rustup build script for both drivers. The toolchain smoke test checks aarch64 musl linkage before building firmware.
+- The [dnsmasq fix](https://github.com/LianXia233/H5000M-CI-Qmodem/commit/def623a7f3e5b9369756267609d6c8d1b5defba7) applies only to sources with asynchronous probes. Factory LAN uses `force=1`. Restored DHCP settings take precedence.
+- Verify the versioned LuCI fan view from its menu entry. The static Rust build uses no zig-cc wrapper. Keep FAN789 on Modem Pro.
+- Use matching HomeProxy ucode scripts from VIKINGYFY/packages and check local imports before compiling. Validated against `f4768534c36d73c79d6967a14db8d4fef4172c0e`.
+- [OTA 2.7.8](https://github.com/LianXia233/luci-app-online-upgrade/releases/tag/v2.7.8) retains the H5000M catalog, target checks and restore policy. Use the equivalent atomic fetch_update for Rust 1.93.1 compatibility.
+
+## 2026-12-16
 
 Reference snapshots:
 
