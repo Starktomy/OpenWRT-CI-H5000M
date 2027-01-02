@@ -2,5 +2,3 @@
 CONFIG_PACKAGE_input-support=y
 CONFIG_PACKAGE_audio-support=y
 
-# QModem IPv6 route discovery for the open driver
-CONFIG_PACKAGE_qmodem_INCLUDE_rdisc6=y
