@@ -113,6 +113,8 @@ pub fn policy() -> Value {
     ])).unwrap_or(Value::Null);
     Value::Obj(vec![
         ("ok".into(), Value::Bool(true)), ("current".into(), identity),
+        ("installed_version".into(), current_version()
+            .map(|v| Value::str(&v.as_display())).unwrap_or(Value::Null)),
         ("repo".into(), Value::str(&repo)), ("tag".into(), Value::str(&tag)),
         ("asset".into(), Value::str(&name)),
         ("can_keep".into(), Value::Bool(allowed)),

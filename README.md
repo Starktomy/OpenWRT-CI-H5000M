@@ -49,14 +49,14 @@ H5000M-mt_wifi7-modem-pro-20261217-050000-sysupgrade.bin
 
 `DRIVER` 和 `CONFIG` 都选 `all` 时构建六份固件。相同驱动和方案的构建串行执行。构建矩阵结束，目录和网页发布成功后才轮换本次构建涉及的分组。若线上目录仍引用旧版本，将中止删除。独立的 Auto-Clean 每天 03:00 处理超额版本和旧运行记录。手动清理可选预览。
 
-Actions 的 `Cache-Clean` 默认只预览缓存保留计划。它按工具链、ccache、下载包和 Rust 组件分别保留最近两份，不再全量清空导致下一轮冷启动。确认计划后再将 `dry_run` 设为 false。
+Actions 的 `Cache-Clean` 默认只预览缓存保留计划。正式矩阵成功后自动轮换 main 分支的构建缓存，每种源码分别保留最新一份工具链、ccache 和下载缓存。旧合并缓存仅在两类新缓存都出现后回收。其他分支、Rust 和未知缓存不处理。手动执行时，取消勾选 `dry_run` 才会清理。任务摘要显示恢复键、命中率和各阶段用时。
 
 ## 维护和验证
 
 - [设备](Config/H5000M.txt)、[公共软件包](Config/GENERAL.txt) 和[出厂参数](Config/OWRT-DEFAULT.txt)共用。无线参数、地址和时区可在出厂参数文件修改。
 - [开源配置](Config/mt76.txt) 由主线板型定义选择 mt7996e 和 MT7992 固件。[SDK 配置](Config/mt_wifi7.txt) 选择 mt_wifi7、mt_hwifi、WARP 和 HNAT。SDK 使用独立的无线 ucode 配置、串口和 BE5040 EEPROM 回退逻辑。有效的本机校准优先，不修改 factory 分区。
-- [驱动和方案映射](Scripts/H5000M-Profiles.sh)确定源码、内核、风扇和配置片段。构建前校验 defconfig、包互斥及无线设置。SDK 发布前还检查 FIT、eMMC 参数、EEPROM、启动顺序和 Samba4 排除。
-- 第三方插件只在配置片段或 `PACKAGE` 输入实际请求时克隆，实际提交记录在固件 `/usr/share/h5000m/package-sources.json` 和 Release 说明中。
+- [驱动和方案映射](Scripts/H5000M-Profiles.sh)确定源码、内核、风扇和配置片段。构建前校验 defconfig、包互斥及无线设置。发布前检查两种驱动的 FIT、eMMC 参数、USB、实际软件包、OTA 及 HomeProxy。SDK 另外检查串口、EEPROM 和启动顺序。
+- 每次构建先按源、驱动、模组、主题和 `PACKAGE` 输入生成依赖清单，矩阵共用解析得到的提交。`/usr/share/h5000m/package-sources.json` 记录源码、feeds 和所选 Git 仓库的完整提交。Release 和下载页显示主要插件的镜像版本及对应源码。
 - 设备运行时身份在 `/usr/share/h5000m/firmware.json`。构建通过后仍需实机确认冷启动、双频无线、USB 上网、有线和无线吞吐、模组温度与风扇行为。
 
 使用已登录的 GitHub CLI 下载 SDK 测试所需的五个上游文件后运行本地回归。

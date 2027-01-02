@@ -1,8 +1,4 @@
-# SPDX-License-Identifier: MIT
-# Copyright (C) 2026 VIKINGYFY
-
 name: Cache-Clean
-
 on:
   workflow_dispatch:
     inputs:
@@ -10,24 +6,31 @@ on:
         description: '只预览，不删除缓存'
         type: boolean
         default: true
+  workflow_call:
+    inputs:
+      dry_run:
+        type: boolean
+        default: true
 
-permissions: write-all
+permissions:
+  contents: read
+  actions: write
 
-env:
-  GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+concurrency:
+  group: h5000m-cache-retention
+  cancel-in-progress: false
 
 jobs:
   cleanup:
-    # 统一使用 Ubuntu 26.04
-    runs-on: ubuntu-26.04
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout Projects
-        uses: actions/checkout@v7
-
-      - name: Cache Retention
+      - uses: actions/checkout@v7
+      - name: Rotate replaced H5000M caches
         env:
-          DRY_RUN: ${{ inputs.dry_run || true }}
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          args=(--repo "$GITHUB_REPOSITORY" --keep 2)
-          if [ "$DRY_RUN" != true ]; then args+=(--apply); fi
+          args=()
+          if [ "$DRY_RUN" = false ]; then args+=(--apply); fi
           python3 .github/scripts/cache-retention.py "${args[@]}"

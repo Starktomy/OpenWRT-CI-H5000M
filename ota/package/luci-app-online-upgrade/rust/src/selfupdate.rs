@@ -1569,7 +1569,7 @@ pub fn asset_cache_stamp() -> String {
     let ver = fs::read_to_string(VERSION_FILE)
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    let ver = if ver.is_empty() { concat!(env!("CARGO_PKG_VERSION"), "-r104").to_string() } else { ver };
+    let ver = if ver.is_empty() { concat!(env!("CARGO_PKG_VERSION"), "-r105").to_string() } else { ver };
     let meta = CACHE_STAMP_FILES.map(read_file_size_mtime);
     compute_cache_stamp(&ver, &meta)
 }
@@ -1991,7 +1991,7 @@ mod tests {
     #[test]
     fn asset_cache_stamp_matches_ucode_vector() {
         assert!(CACHE_STAMP_FILES.iter().any(|p| p.ends_with("/h5000m.js")));
-        assert!(asset_cache_stamp().starts_with("2.7.8-r104-"));
+        assert!(asset_cache_stamp().starts_with("2.7.8-r105-"));
         let meta: [(u64, u64); 5] = [(10, 1797425503), (104577, 1797425503), (117732, 1797425503), (40211, 1797425503), (60315, 1797425503)];
         assert_eq!(compute_cache_stamp("2.7.2-r1", &meta), "2.7.2-r1-70382e20");
         let empty: [(u64, u64); 5] = [(0, 0); 5];

@@ -602,7 +602,7 @@ fn h5000m_version_auxiliary(
     tag_hit: Option<&crate::version::VersionHit>,
 ) -> (Option<crate::version::Version>, String, Option<bool>) {
     let h5000m_version = crate::h5000m::release_version(repo, tag, asset);
-    // H5000M 标签包含完整的 YYYY.MM.DD-HH.MM.SS。通用版本解析器只会
+    // H5000M 标签包含完整的 YY.MM.DD-HH.MM.SS。通用版本解析器只会
     // 抓到标签末尾的 HH.MM.SS，不能把它用于辅助提示，否则每个合法
     // H5000M Release 都会显示“标签与目标不一致”。
     let tag_version = h5000m_version
@@ -614,6 +614,8 @@ fn h5000m_version_auxiliary(
         // release_version 已同时校验仓库、标签、驱动、方案和资产文件名，
         // 这是 H5000M 的强一致性证据，不再让通用模糊解析器参与判定。
         Some(true)
+    } else if repo == "Starktomy/OpenWRT-CI-H5000M" && asset.starts_with("H5000M-") {
+        Some(false)
     } else {
         match (name_hit, tag_hit) {
             (Some(a), Some(b)) => Some(crate::version::versions_agree(&a.version, &b.version)),
@@ -1206,7 +1208,7 @@ pub async fn check(client: &reqwest::Client) -> Value {
 
     let name_hit = crate::version::pick_best(&file_name);
     let tag_hit = crate::version::pick_best(&resolved_tag);
-    // H5000M 文件名只有日期；已知发布标签包含完整构建时间，应以标签为准。
+    // H5000M 文件名和标签都精确到秒。
     let (h5000m_version, tag_version, version_agreement) = h5000m_version_auxiliary(
         &cfg.repo,
         &resolved_tag,
@@ -1223,14 +1225,12 @@ pub async fn check(client: &reqwest::Client) -> Value {
             None => (String::new(), "none"),
         },
     }};
-    let target_evidence = name_hit
-        .as_ref()
-        .map(|h| h.evidence.join("；"))
-        .unwrap_or_default();
-    let target_fragment = name_hit
-        .as_ref()
-        .map(|h| h.fragment.clone())
-        .unwrap_or_default();
+    let (target_evidence, target_fragment) = if h5000m_version.is_some() {
+        ("H5000M 标签与镜像文件名的构建时间一致，精确到秒".to_string(), fw_version.clone())
+    } else {
+        name_hit.as_ref().map(|hit| (hit.evidence.join("；"), hit.fragment.clone()))
+            .unwrap_or_default()
+    };
     let (cur_id, cur_release, cur_revision) = read_distrib();
     let target_ver = h5000m_version.or_else(|| crate::version::pick(&fw_version));
     // 本机版本按可信度逐级探测（自用 SNAPSHOT 构建会退到构建时间）。
@@ -2204,5 +2204,10 @@ mod tests {
         assert_eq!(version.unwrap().as_display(), "27.01.02-09.58.11");
         assert_eq!(displayed, "27.01.02-09.58.11");
         assert_eq!(agreement, Some(true));
+        let mismatched = asset.replace("095811", "095812");
+        let (bad, _, agreement) = h5000m_version_auxiliary(
+            "Starktomy/OpenWRT-CI-H5000M", tag, &mismatched, None, None);
+        assert!(bad.is_none());
+        assert_eq!(agreement, Some(false));
     }
 }

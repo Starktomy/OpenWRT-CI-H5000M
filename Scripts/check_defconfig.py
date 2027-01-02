@@ -172,6 +172,8 @@ class Checker:
         common = [
             ("CONFIG_PACKAGE_qmodem", "QModem 核心包"),
             ("CONFIG_PACKAGE_qmodem_INCLUDE_generic-qmi-wwan", "必须选择通用 QMI 驱动"),
+            ("CONFIG_PACKAGE_rdisc6", "QModem IPv6 路由发现"),
+            ("CONFIG_PACKAGE_ndisc6", "QModem IPv6 邻居发现"),
             ("CONFIG_PACKAGE_qmodem_INCLUDE_SEAL", "上游默认启用 SEAL，显式固定"),
             ("CONFIG_PACKAGE_qmodem_USE_TOM_CUSTOMIZED_QUECTEL_CM", "拨号 CM 选择"),
             ("CONFIG_PACKAGE_kmod-usb-net-qmi-wwan", "通用 QMI WWAN 驱动"),
@@ -203,6 +205,9 @@ class Checker:
         self.forbid("CONFIG_PACKAGE_qmodem-sipd", "qmodem-sipd 仅为 RECOMMENDS")
 
     def check_device(self):
+        for key, expected in (("CONFIG_TARGET_BOARD", '"mediatek"'), ("CONFIG_TARGET_SUBTARGET", '"filogic"')):
+            if self.actual.get(key) != expected:
+                self.errors.append(f"{key} 应为 {expected}")
         for symbol, value in self.actual.items():
             if value in ("y", "m") and (
                 symbol.startswith("CONFIG_PACKAGE_samba4")

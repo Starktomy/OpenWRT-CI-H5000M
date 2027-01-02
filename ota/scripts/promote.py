@@ -62,12 +62,17 @@ def main():
         sums = work / "sha256sums"
         sums.write_text(item["sha256"] + "  " + item["asset"] + "\n")
         body = work / "release.md"
+        component_block = ''
+        if item.get('components'):
+            versions = json.dumps(item['components'], ensure_ascii=False, separators=(',', ':'))
+            component_block = f'<!-- h5000m-components:{versions} -->\n'
         body.write_text(
             f"H5000M 稳定版 · {item['driver']} · {item['variant']}\n\n"
             f"来源标签 `{args.source_tag}`\n\n"
             f"内核版本：{item['kernel']}\n风扇插件：{item['fan']}\nOTA 客户端：{item['ota_client_commit']}\n\n"
             f"OTA 源码树：{item.get('ota_client_tree', '')}\n\n{args.notes.strip()}\n\n"
             f"```\n{item['sha256']}  {item['asset']}\n```\n\n"
+            f"{component_block}"
             f"<!-- h5000m-ota:{json.dumps(metadata, ensure_ascii=False, separators=(',', ':'))} -->\n"
         )
         # 文件全部下载并验证后才创建草稿，上传完成后一次性发布。

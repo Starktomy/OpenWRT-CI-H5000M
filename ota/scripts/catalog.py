@@ -55,6 +55,28 @@ def parse_development(repo, release):
     return None
 
 
+COMPONENTS = re.compile(r"^<!-- h5000m-components:(\{[^\n]+\}) -->\s*$", re.M)
+
+
+def read_components(body):
+    match = COMPONENTS.search(body)
+    if not match:
+        return {}
+    items = json.loads(match[1])
+    keys = {'modem', 'fan', 'homeproxy', 'singbox', 'netmode', 'ota'}
+    if not isinstance(items, dict) or items.keys() != keys:
+        raise ValueError("组件清单不完整")
+    for v in items.values():
+        if (not isinstance(v, dict) or v.keys() != {'name', 'version', 'repo', 'commit'}
+                or not all(isinstance(f, str) for f in v.values())
+                or not re.fullmatch(r'[\w .+-]{1,50}', v['name'])
+                or not re.fullmatch(r'[A-Za-z0-9.+_~-]{1,100}', v['version'])
+                or not re.fullmatch(r'[\w.-]+/[\w.-]+', v['repo'])
+                or not re.fullmatch(r'[a-f0-9]{40}', v['commit'])):
+            raise ValueError("组件清单格式无效")
+    return items
+
+
 def entry(repo, release, driver, variant, version, channel):
     stamp = datetime.strptime(version, "%y.%m.%d-%H.%M.%S").strftime("%Y%m%d-%H%M%S")
     expected = f"H5000M-{driver}-{variant}-{stamp}-sysupgrade.bin"
@@ -78,11 +100,13 @@ def entry(repo, release, driver, variant, version, channel):
         raise ValueError(f"{tag}: 固件下载地址与来源不一致")
     published = release["published_at"]
     datetime.fromisoformat(published.replace("Z", "+00:00"))
+    components = read_components(body)
     kernel = re.search(r"内核版本[：:]\s*(\S+)", body)
     fan = re.search(r"风扇插件[：:]\s*([^\n]+)", body)
     client = re.search(r"OTA 客户端[：:]\s*([0-9a-f]{40})(?:\s|$)", body)
     tree = re.search(r"OTA 源码树[：:]\s*([0-9a-f]{40})(?:\s|$)", body)
     return {
+        **({"components": components} if components else {}),
         **({"ota_client_tree": tree[1]} if tree else {}),
         "id": f"{channel}:{driver}:{variant}:{tag}",
         "device": DEVICE, "driver": driver, "variant": variant, "channel": channel,

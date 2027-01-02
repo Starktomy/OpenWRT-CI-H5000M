@@ -34,6 +34,16 @@ class CatalogTests(unittest.TestCase):
         release["body"] += "\nOTA 客户端：" + "c" * 40 + "\n"
         self.assertEqual(catalog.parse_development(repo, release)["ota_client_commit"], "c" * 40)
 
+    def test_read_component_versions_and_commits(self):
+        repo, release = build()
+        component = dict(name='QModem Next', version='3.4.0_rc3-r4', repo='FUjr/QModem', commit='c' * 40)
+        data = dict.fromkeys(('modem', 'fan', 'homeproxy', 'singbox', 'netmode', 'ota'), component)
+        self.assertNotIn('components', catalog.parse_development(repo, release))
+        release['body'] += '<!-- h5000m-components:' + json.dumps(data) + ' -->\n'
+        self.assertEqual(catalog.parse_development(repo, release)['components'], data)
+        with self.assertRaises(ValueError):
+            catalog.read_components(release['body'].replace('FUjr/QModem', 'bad.invalid/?'))
+
     def test_six_groups_are_limited_to_three(self):
         repos = {repo: [] for repo in catalog.SOURCES}
         for driver in ("mt76", "mt_wifi7"):

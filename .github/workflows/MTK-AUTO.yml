@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      sources: ${{ steps.sources.outputs.sources }}
     steps:
       - uses: actions/checkout@v7
       - id: plan
@@ -45,6 +46,12 @@ jobs:
           DRIVER: ${{ inputs.DRIVER }}
           CONFIG: ${{ inputs.CONFIG }}
         run: python3 .github/scripts/plan.py
+      - id: sources
+        name: Pin source, feeds and requested plugins
+        env:
+          MATRIX: ${{ steps.plan.outputs.matrix }}
+          WRT_PACKAGE: ${{ inputs.PACKAGE }}
+        run: python3 Scripts/sources.py plan
 
   build:
     needs: plan
@@ -53,6 +60,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/WRT-CORE.yml
     with:
+      WRT_LOCK: ${{ toJSON(fromJSON(needs.plan.outputs.sources)[matrix.driver][matrix.variant]) }}
       WRT_DRIVER: ${{ matrix.driver }}
       WRT_CONFIG: H5000M-${{ matrix.variant }}
       WRT_PACKAGE: ${{ inputs.PACKAGE }}
@@ -90,3 +98,13 @@ jobs:
           if [[ "$DRIVERS" != *,* ]]; then args+=(--driver "$DRIVERS"); fi
           if [[ "$VARIANTS" != *,* ]]; then args+=(--config "H5000M-$VARIANTS"); fi
           python3 .github/scripts/release-retention.py "${args[@]}"
+
+  cache-retention:
+    needs: build
+    if: success() && github.ref == 'refs/heads/main' && !inputs.TEST
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/Cache-Clean.yml
+    with:
+      dry_run: false

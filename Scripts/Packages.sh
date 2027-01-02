@@ -8,88 +8,19 @@
 # 于是"QModem 未进固件"的构建仍显示成功。
 set -e -o pipefail
 
-# 只为最终配置需要的软件包拉取第三方仓库。
-# Packages.sh 在最终 .config 合并前运行，因此同时读取仓库配置片段和手动
-# WRT_PACKAGE 输入。这样未启用的插件不会因为上游仓库暂时不可用而阻断整套构建。
-PACKAGE_CONFIG_DIR="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}" )/.." && pwd)}/Config"
-PACKAGE_MANIFEST="./files/usr/share/h5000m/package-sources.json"
+SOURCE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sources.py"
 
-package_requested() {
-	local candidate config
-	local -a candidates=("$@")
-	for candidate in "${candidates[@]}"; do
-		[ -n "$candidate" ] || continue
-		if printf '%s\n' "${WRT_PACKAGE:-}" | grep -Eq "(^|[[:space:]])(CONFIG_PACKAGE_)?${candidate}(=y)?([[:space:]]|$)"; then
-			return 0
-		fi
-	for config in \
-		"$PACKAGE_CONFIG_DIR/GENERAL.txt" \
-		"$PACKAGE_CONFIG_DIR/H5000M.txt" \
-		"$PACKAGE_CONFIG_DIR/${WRT_DRIVER:-}.txt" \
-		"$PACKAGE_CONFIG_DIR/${WRT_VARIANT_CONFIG:-}"; do
-			[ -f "$config" ] || continue
-			grep -Eq "^CONFIG_PACKAGE_${candidate}=y([[:space:]]|$)" "$config" && return 0
-		done
-	done
-	return 1
-}
-
-record_package_source() {
-	local name=$1 repo=$2 branch=$3 commit=$4
-	[ -n "$commit" ] || return 0
-	mkdir -p "$(dirname "$PACKAGE_MANIFEST")"
-python3 - "$PACKAGE_MANIFEST" "$name" "$repo" "$branch" "$commit" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-path, name, repo, branch, commit = sys.argv[1:]
-target = Path(path)
-data = json.loads(target.read_text()) if target.exists() else {}
-data[name] = {"repo": repo, "branch": branch, "commit": commit}
-target.write_text(json.dumps(dict(sorted(data.items())), ensure_ascii=False, indent=2) + "\n")
-PY
-}
-
-# 安装和更新软件包
 UPDATE_PACKAGE() {
-	local PKG_NAME=$1
-	local PKG_REPO=$2
-	local PKG_BRANCH=$3
-	local PKG_SPECIAL=$4
-	local -a PKG_LIST=("$PKG_NAME")
-	local -a EXTRA_NAMES=()
-	read -r -a EXTRA_NAMES <<< "${5:-}"
+	local PKG_NAME=$1 PKG_SPECIAL=${2:-} REPO_NAME
+	local -a PKG_LIST=("$PKG_NAME") EXTRA_NAMES=()
+	read -r -a EXTRA_NAMES <<< "${3:-}"
 	PKG_LIST+=("${EXTRA_NAMES[@]}")
-	case "$PKG_NAME" in
-		argon) PKG_LIST+=(luci-theme-argon) ;;
-		aurora) PKG_LIST+=(luci-theme-aurora) ;;
-		aurora-config) PKG_LIST+=(luci-app-aurora-config) ;;
-		vantage) PKG_LIST+=(luci-theme-vantage) ;;
-		momo) PKG_LIST+=(luci-app-momo) ;;
-		nikki) PKG_LIST+=(luci-app-nikki) ;;
-		openclash) PKG_LIST+=(luci-app-openclash) ;;
-		passwall) PKG_LIST+=(luci-app-passwall) ;;
-		passwall2) PKG_LIST+=(luci-app-passwall2) ;;
-		ddns-go) PKG_LIST+=(luci-app-ddns-go) ;;
-		diskman) PKG_LIST+=(luci-app-diskman) ;;
-		diskmanager) PKG_LIST+=(luci-app-mini-diskmanager) ;;
-		mosdns) PKG_LIST+=(luci-app-mosdns) ;;
-		netspeedtest) PKG_LIST+=(luci-app-netspeedtest) ;;
-		netwizard) PKG_LIST+=(luci-app-netwizard) ;;
-		openlist2) PKG_LIST+=(luci-app-openlist2) ;;
-		partexp) PKG_LIST+=(luci-app-partexp) ;;
-		qbittorrent) PKG_LIST+=(luci-app-qbittorrent) ;;
-		modem-pro-unified) PKG_LIST+=(modem-pro) ;;
-		easytier) PKG_LIST+=(luci-app-easytier) ;;
-	esac
-	local REPO_NAME=${PKG_REPO#*/}
-	if ! package_requested "${PKG_LIST[@]}"; then
-		echo "Skip $PKG_NAME: no selected CONFIG_PACKAGE or WRT_PACKAGE entry"
+	# 计划阶段已按生效配置选择依赖。克隆失败不能当作未选择。
+	REPO_NAME="$(python3 "$SOURCE_SCRIPT" package "$PKG_NAME")"
+	if [ -z "$REPO_NAME" ]; then
+		echo "Skip $PKG_NAME"
 		return 0
 	fi
-
-	echo " "
 
 	# 删除本地可能存在的不同名称的软件包
 	for NAME in "${PKG_LIST[@]}"; do
@@ -107,15 +38,6 @@ UPDATE_PACKAGE() {
 			echo "Not found directory: $NAME"
 		fi
 	done
-
-	# 克隆 GitHub 仓库
-	if ! git clone --depth=1 --single-branch --branch "$PKG_BRANCH" "https://github.com/$PKG_REPO.git"; then
-		echo "::error title=Package clone failed::无法克隆 $PKG_REPO（分支 $PKG_BRANCH），构建中止"
-		return 1
-	fi
-	local PKG_COMMIT
-	PKG_COMMIT="$(git -C "./$REPO_NAME" rev-parse HEAD)"
-	record_package_source "$PKG_NAME" "$PKG_REPO" "$PKG_BRANCH" "$PKG_COMMIT"
 
 	# 处理克隆的仓库
 	if [[ "$PKG_SPECIAL" == "pkg" ]]; then
@@ -146,43 +68,33 @@ PROFILE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/H5000M-Profiles.sh
 . "$PROFILE_SCRIPT"
 h5000m_profile "${WRT_CONFIG:?WRT_CONFIG is required}"
 
-# 调用示例
-# UPDATE_PACKAGE "OpenAppFilter" "destan19/OpenAppFilter" "master" "" "custom_name1 custom_name2"
-# UPDATE_PACKAGE "open-app-filter" "destan19/OpenAppFilter" "master" "" "luci-app-appfilter oaf" 这样会把原有的open-app-filter，luci-app-appfilter，oaf相关组件删除，不会出现coremark错误。
+UPDATE_PACKAGE "argon"
+UPDATE_PACKAGE "aurora"
+UPDATE_PACKAGE "aurora-config"
+UPDATE_PACKAGE "vantage"
 
-# UPDATE_PACKAGE "包名" "项目地址" "项目分支" "pkg/name/all，可选，pkg为提取匹配包；name为重命名；all为提取全部一级包"
-# 主题：vantage（默认，anothaDev 上游）+ aurora（保留可选，不再默认）+ argon
-# vantage 仓库根目录不是包，内含 luci-theme-vantage/ 与 luci-app-vantage/ 两个
-# 子目录；克隆到 package/luci-theme-vantage 后由 buildroot 递归扫描注册，
-# 与 argon 的多包仓库同一形态。
-UPDATE_PACKAGE "argon" "sbwml/luci-theme-argon" "openwrt-25.12"
-UPDATE_PACKAGE "aurora" "eamonxg/luci-theme-aurora" "master"
-UPDATE_PACKAGE "aurora-config" "eamonxg/luci-app-aurora-config" "master"
-UPDATE_PACKAGE "vantage" "anothaDev/luci-theme-vantage" "main"
-
-UPDATE_PACKAGE "momo" "nikkinikki-org/OpenWrt-momo" "main"
-UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main"
+UPDATE_PACKAGE "momo"
+UPDATE_PACKAGE "nikki"
 # 参考 CloseWRT-CI：单侧冲突声明已足够，双侧声明会使 SDK Kconfig 递归依赖。
 if [ "$WRT_DRIVER" = mt_wifi7 ] && [ -f ./OpenWrt-nikki/mihomo-alpha/Makefile ]; then
 	sed -i '/^  CONFLICTS:=mihomo-meta$/d' ./OpenWrt-nikki/mihomo-alpha/Makefile
 fi
-UPDATE_PACKAGE "openclash" "vernesong/OpenClash" "dev" "pkg"
-UPDATE_PACKAGE "passwall" "Openwrt-Passwall/openwrt-passwall" "main" "pkg"
-UPDATE_PACKAGE "passwall2" "Openwrt-Passwall/openwrt-passwall2" "main" "pkg"
+UPDATE_PACKAGE "openclash" "pkg"
+UPDATE_PACKAGE "passwall" "pkg"
+UPDATE_PACKAGE "passwall2" "pkg"
 
-UPDATE_PACKAGE "luci-app-tailscale" "asvow/luci-app-tailscale" "main"
+UPDATE_PACKAGE "luci-app-tailscale"
 
-#UPDATE_PACKAGE "athena-led" "unraveloop/JDC-AX6600-Athena-LED-Controller" "main"
-UPDATE_PACKAGE "ddns-go" "sirpdboy/luci-app-ddns-go" "main"
-UPDATE_PACKAGE "diskman" "sbwml/luci-app-diskman" "main"
-UPDATE_PACKAGE "diskmanager" "4IceG/luci-app-mini-diskmanager" "main"
-UPDATE_PACKAGE "easytier" "EasyTier/luci-app-easytier" "main"
-UPDATE_PACKAGE "mosdns" "sbwml/luci-app-mosdns" "v5" "" "v2dat"
-UPDATE_PACKAGE "netspeedtest" "sirpdboy/netspeedtest" "main" "" "homebox ookla-speedtest"
-UPDATE_PACKAGE "netwizard" "sirpdboy/luci-app-netwizard" "main"
-UPDATE_PACKAGE "openlist2" "sbwml/luci-app-openlist2" "main"
-UPDATE_PACKAGE "partexp" "sirpdboy/luci-app-partexp" "main"
-UPDATE_PACKAGE "qbittorrent" "sbwml/luci-app-qbittorrent" "master" "" "qt6base qt6tools rblibtorrent"
+UPDATE_PACKAGE "ddns-go"
+UPDATE_PACKAGE "diskman"
+UPDATE_PACKAGE "diskmanager"
+UPDATE_PACKAGE "easytier"
+UPDATE_PACKAGE "mosdns" "" "v2dat"
+UPDATE_PACKAGE "netspeedtest" "" "homebox ookla-speedtest"
+UPDATE_PACKAGE "netwizard"
+UPDATE_PACKAGE "openlist2"
+UPDATE_PACKAGE "partexp"
+UPDATE_PACKAGE "qbittorrent" "" "qt6base qt6tools rblibtorrent"
 # QModem 仓库按 feed（src-git）设计：顶层没有 Makefile，包分散在 application/、luci/、
 # driver/ 等二级目录。若只把克隆目录放进 package/，构建系统虽然能递归扫描到二级
 # Makefile，但会把它们当作 core package；随后 feeds install 因 "Not overriding core
@@ -259,7 +171,7 @@ FIX_QMODEM_VERSION() {
 # 因此在源头按配置隔离，Modem Pro 构建完全不接触 QModem 仓库。
 if [[ "$WRT_VARIANT" == qmodem-next ]]; then
 	# 所有 QModem 变体共用核心脚本包；前端由 QMODEM*.txt 选择
-	UPDATE_PACKAGE "qmodem" "FUjr/QModem" "main"
+	UPDATE_PACKAGE "qmodem"
 	# SDK 自带 ndisc6；在注册 feed 前移除 QModem 的同名副本。
 	if [ "$WRT_DRIVER" = mt_wifi7 ] && [ -d ./mtk/applications/ndisc ] && [ -d ./QModem/application/ndisc6 ]; then
 		rm -rf ./QModem/application/ndisc6
@@ -268,7 +180,7 @@ if [[ "$WRT_VARIANT" == qmodem-next ]]; then
 	FIX_QMODEM_VERSION
 
 	# 通用 QModem 管理界面（依赖 qmodem 核心），Modem Pro 配置不编入
-	UPDATE_PACKAGE "luci-app-qmodem-generic" "LianXia233/luci-app-qmodem-generic" "main"
+	UPDATE_PACKAGE "luci-app-qmodem-generic"
 else
 	echo "$WRT_VARIANT: 跳过 QModem 克隆、feed 注册与通用界面（隔离模组管理依赖）"
 fi
@@ -282,7 +194,7 @@ fi
 # 再以 src-link 注册（feed 名只允许 [A-Za-z0-9_]，故用 modem_pro）。
 # 仅 *-modem-pro 配置引入；两套 QModem 变体无需拉取。
 if [[ "${WRT_CONFIG:-}" == *modem-pro ]]; then
-	UPDATE_PACKAGE "modem-pro-unified" "LianXia233/modem-pro-unified" "main"
+	UPDATE_PACKAGE "modem-pro-unified"
 
 	MODEM_PRO_SRC="./modem-pro-unified"
 	if [ -d "$MODEM_PRO_SRC" ]; then
@@ -379,9 +291,9 @@ fi
 # PKG_RECOMMENDS（apk rootfs 组装不安装 RECOMMENDS，NEXT manifest 无 qmodem-sipd），
 # 冲突自上游侧消解，此处不再需要补丁脚本。FIX_QMODEM_VERSION 保留作为上游版本
 # 格式回退（-rc.N / -rcN）时的构建保护。
-UPDATE_PACKAGE "quickfile" "sbwml/luci-app-quickfile" "main"
-UPDATE_PACKAGE "timecontrol" "sirpdboy/luci-app-timecontrol" "main"
-UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "axonhub gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-timewol luci-app-upnp luci-app-wolplus luci-app-wolultra"
+UPDATE_PACKAGE "quickfile"
+UPDATE_PACKAGE "timecontrol"
+UPDATE_PACKAGE "viking" "" "axonhub gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-timewol luci-app-upnp luci-app-wolplus luci-app-wolultra"
 
 # ===== sing-box 过时补丁清理（2026-09-24 定时构建失败根因）=====
 # VIKINGYFY/packages 的 sing-box 自带 patches/100-fix-dns-tcp-close.patch，它是针对
@@ -406,24 +318,12 @@ FIX_SINGBOX_STALE_PATCH() {
 FIX_SINGBOX_STALE_PATCH
 
 # FAN789 插件及其他专用硬件插件
-UPDATE_PACKAGE "luci-app-h5000m-fancontrol" "$H5000M_FANCONTROL_REPO" "main"
+UPDATE_PACKAGE "luci-app-h5000m-fancontrol"
 case "$WRT_VARIANT" in
-	mt5700) UPDATE_PACKAGE "luci-app-mt5700" "LianXia233/luci-app-mt5700" "main" ;;
+	mt5700) UPDATE_PACKAGE "luci-app-mt5700" ;;
 esac
 bash "$(dirname "$PROFILE_SCRIPT")/Prepare-Device-Packages.sh" "$WRT_CONFIG" "$(pwd)/.."
-UPDATE_PACKAGE "luci-app-h5000m-netmode" "LianXia233/luci-app-h5000m-netmode" "main"
-
-# 将实际拉取的仓库提交写入 Release 元数据和固件，便于定位自动更新带来的差异。
-if [ -f "$PACKAGE_MANIFEST" ] && [ -n "${GITHUB_ENV:-}" ]; then
-	H5000M_PACKAGE_SOURCES="$(python3 - "$PACKAGE_MANIFEST" <<'PY'
-import json
-import sys
-from pathlib import Path
-print(json.dumps(json.loads(Path(sys.argv[1]).read_text()), ensure_ascii=False, separators=(",", ":")))
-PY
-)"
-	printf 'H5000M_PACKAGE_SOURCES=%s\n' "$H5000M_PACKAGE_SOURCES" >> "$GITHUB_ENV"
-fi
+UPDATE_PACKAGE "luci-app-h5000m-netmode"
 
 # ===== luci-app-h5000m-netmode 的 src/ 目录清理（2026-09-29 MTK-AUTO #100 全矩阵失败根因）=====
 # 该插件后端已重写为 Rust crate，仓库里保留 src/（Rust 源码），并把预编译的静态 ELF

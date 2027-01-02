@@ -11,9 +11,19 @@
 		return entries.filter(function (e) { return e.driver === driver && e.variant === variant && e.channel === channel; });
 	}
 	function newestDevelopment(entries, current) {
-		return entries.find(function (entry) { return entry.channel === 'development' && canKeep(current, entry); }) || null;
+		if (!current) return null;
+		return matching(entries, current.driver, current.variant, 'development')
+			.reduce(function (best, e) { return !best || e.version > best.version ? e : best; }, null);
 	}
-	var api = { canKeep: canKeep, matching: matching, newestDevelopment: newestDevelopment };
+	function recommend(entries, policy, saved) {
+		var latest = newestDevelopment(entries, policy.current);
+		if (!saved) return latest;
+		// Only move a completed daily selection. A pending switch or rollback is intentional.
+		if (saved.channel === 'development' && canKeep(policy.current, saved) &&
+			saved.version === policy.installed_version && latest && latest.version > saved.version) return latest;
+		return saved;
+	}
+	var api = { canKeep: canKeep, matching: matching, newestDevelopment: newestDevelopment, recommend: recommend };
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	root.H5000MOTA = api;
 	api.init = function (rpc, afterSelection) {
@@ -35,12 +45,19 @@
 				? '当前固件缺少驱动与方案标识，本次必须清空配置。'
 				: eligible ? '同驱动、同模组方案，可选择保留配置；默认清空。'
 				: '跨驱动或跨模组方案：必须清空配置并恢复出厂设置。';
+			var latest = newestDevelopment(entries, policy.current);
 			$('ota-current').textContent = policy.current
 				? '当前：' + drivers[policy.current.driver] + ' · ' + variants[policy.current.variant]
+					+ ' · 已安装 ' + (policy.installed_version || '未知') + ' · 同组最新日常版 ' + (latest ? latest.version : '暂无')
 				: '当前：旧固件或身份未知';
 			$('ota-detail').textContent = entry
-				? entry.version + ' · ' + (entry.size / 1048576).toFixed(1) + ' MB' + (entry.kernel ? ' · 内核 ' + entry.kernel : '') + (entry.ota_client_commit ? '' : ' · 早期构建，未内置统一 OTA 客户端')
+				? '选定目标 ' + entry.version + ' · ' + (entry.size / 1048576).toFixed(1) + ' MB' + (entry.kernel ? ' · 内核 ' + entry.kernel : '') + (entry.ota_client_commit ? '' : ' · 早期构建，未内置统一 OTA 客户端')
 				: '此驱动、方案与发布通道暂时没有可用固件。';
+			if (entry && entry.components) {
+				$('ota-detail').textContent += ' · ' + Object.values(entry.components).map(function (component) {
+					return component.name + ' ' + component.version + ' (' + component.commit.slice(0, 7) + ')';
+				}).join(' · ');
+			}
 			var link = $('ota-release');
 			link.hidden = !entry; link.href = entry ? entry.release_url : '#';
 			if (entry && pending) note('选择尚未应用，请点击“应用此版本并检查”后升级。');
@@ -52,6 +69,7 @@
 		}
 		function versions(preferred) {
 			var list = matching(entries, $('ota-driver').value, $('ota-variant').value, $('ota-channel').value);
+			list.sort(function (a, b) { return b.version.localeCompare(a.version); });
 			var select = $('ota-version'); select.textContent = '';
 			list.forEach(function (entry) { option(select, entry.id, entry.version + ' · ' + entry.published_at.replace('T', ' ').replace('Z', ' UTC')); });
 			if (!list.length) option(select, '', '暂无版本');
@@ -69,20 +87,16 @@
 				entries = catalog.entries.filter(function (e) { return Object.hasOwn(variants, e.variant) && Object.hasOwn(drivers, e.driver); });
 				if (policy.current && !Object.hasOwn(variants, policy.current.variant)) policy.current = null;
 				var saved = entries.find(applied);
-				// 记住上次目标用于稳定版和历史版本回退。若上次目标已经安装，
-				// 且同组目录已有更新的日常版，优先提示最新版本，避免 OTA 页面
-				// 长期停留在旧 Release 而显示“没有更新”。不自动刷写。
-				var newest = newestDevelopment(entries, policy.current);
-				var staleSaved = saved && saved.channel === 'development' && newest && saved.id !== newest.id && policy.current;
-				var preferred = staleSaved ? newest : saved;
+				var preferred = recommend(entries, policy, saved);
+				var staleSaved = !!saved && preferred !== saved;
 				var first = preferred || policy.current || { driver: 'mt76', variant: 'qmodem-next' };
 				$('ota-driver').value = first.driver; $('ota-variant').value = first.variant;
 				$('ota-channel').value = preferred ? preferred.channel : 'development';
 				loading = false; versions(preferred && preferred.id);
-				pending = !preferred || !!staleSaved;
+				pending = !saved || staleSaved;
 				$('ota-keep').checked = !!(!staleSaved && saved && canKeep(policy.current, saved) && policy.keep_config);
 				preview();
-				if (staleSaved) note('当前目标已安装，已切换到同组最新日常版本，请确认升级和配置策略。');
+				if (staleSaved) note('已预选同组新版。请确认保留配置选项并点击“应用此版本并检查”。');
 			}).catch(function (e) { pending = true; note('读取目录失败：' + e.message + '。请稍后刷新。'); })
 			.finally(function () { loading = false; $('ota-refresh').disabled = false; });
 		}

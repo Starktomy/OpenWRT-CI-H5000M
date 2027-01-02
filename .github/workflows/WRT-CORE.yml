@@ -7,6 +7,9 @@ name: WRT-CORE
 on:
   workflow_call:
     inputs:
+      WRT_LOCK:
+        required: true
+        type: string
       WRT_DRIVER:
         required: true
         type: string
@@ -241,18 +244,10 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.github/scripts/load-defaults.py"
 
       - name: Clone Code
+        env:
+          WRT_LOCK: ${{ inputs.WRT_LOCK }}
         run: |
-          if ! git ls-remote --exit-code --heads "$WRT_REPO" "$WRT_BRANCH" >/dev/null; then
-            DEFAULT_BRANCH="$(git ls-remote --symref "$WRT_REPO" HEAD 2>/dev/null | awk '/^ref:/ {sub("refs/heads/", "", $2); print $2; exit}')"
-            echo "::error title=Source branch not found::Branch '$WRT_BRANCH' does not exist in $WRT_REPO."
-            if [ -n "$DEFAULT_BRANCH" ]; then
-              echo "The repository default branch is '$DEFAULT_BRANCH'. Check the configured upstream branch."
-            fi
-            exit 1
-          fi
-
-          git clone --depth=1 --single-branch --branch "$WRT_BRANCH" "$WRT_REPO" ./wrt/
-
+          python3 Scripts/sources.py checkout
           cd ./wrt/
           echo "WRT_HASH=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
@@ -293,68 +288,12 @@ jobs:
         run: |
           find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
 
-      - name: Compute Cache Keys
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/build-cache-keys.sh"
-
-      - name: Check Caches (Toolchain & ccache)
-        id: check-cache
-        if: env.WRT_TEST != 'true'
-        uses: actions/cache/restore@v6
-        with:
-          # 工具链只使用内容指纹完全匹配的缓存。ccache 单独滚动，避免把
-          # 编译对象与 host/toolchain 目录锁在同一份大缓存中。
-          key: ${{env.WRT_TOOLCHAIN_CACHE_KEY}}
-          path: |
-            ./wrt/staging_dir/host*
-            ./wrt/staging_dir/tool*
-
-      - name: Check Caches (ccache)
-        id: check-cache-ccache
-        if: env.WRT_TEST != 'true'
-        uses: actions/cache/restore@v6
-        with:
-          key: ${{env.WRT_CCACHE_CACHE_KEY}}
-          restore-keys: |
-            ccache-v2-${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
-          path: ./wrt/.ccache
-
-      - name: Check Caches (Download)
-        id: check-cache-dl
-        if: env.WRT_TEST != 'true'
-        uses: actions/cache/restore@v6
-        with:
-          # 保存同样由末尾的 actions/cache/save 步骤完成，编译失败也保留已下载的源码包
-          # 下载的源码包按「源码 + 分支」单独缓存，供三套方案复用
-          key: ${{env.WRT_DOWNLOAD_CACHE_KEY}}
-          restore-keys: |
-            wrt-dl-v2-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
-          path: |
-            ./wrt/dl
-
-      - name: Update Caches
-        if: env.WRT_TEST != 'true'
-        run: |
-          if [ -d "./wrt/staging_dir" ]; then
-            find "./wrt/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
-              find "$DIR" -type f -exec touch {} +
-            done
-
-            mkdir -p ./wrt/tmp && echo "1" > ./wrt/tmp/.build
-
-            echo "toolchain skiped done!"
-          else
-            echo "caches missed!"
-          fi
-
-          # 不再在 cache miss 时删除历史缓存。工具链要求内容完全匹配，
-          # ccache 和下载包允许按分支回退，配额由选择性 Cache-Clean 处理。
-
       - name: Update Feeds
         run: |
           cd ./wrt/
 
           ./scripts/feeds update -a
+          python3 "$GITHUB_WORKSPACE/Scripts/sources.py" verify
           ./scripts/feeds install -a
 
           # 2026-10-17 修复：immortalwrt/packages 合并官方源（dd29469e22）后
@@ -502,12 +441,61 @@ jobs:
         working-directory: ./wrt
         run: bash "$GITHUB_WORKSPACE/Scripts/VerifyWireless.sh"
 
+      - name: Compute Cache Keys
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/build-cache-keys.sh"
+
+      - name: Check Caches (Toolchain)
+        id: check-cache
+        if: env.WRT_TEST != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          # 工具链只使用内容指纹完全匹配的缓存。ccache 单独滚动，避免把
+          # 编译对象与 host/toolchain 目录锁在同一份大缓存中。
+          key: ${{env.WRT_TOOLCHAIN_CACHE_KEY}}
+          path: |
+            ./wrt/staging_dir/host
+            ./wrt/staging_dir/tool*
+
+      - name: Check Caches (ccache)
+        id: check-cache-ccache
+        if: env.WRT_TEST != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{env.WRT_CCACHE_CACHE_KEY}}
+          restore-keys: |
+            ccache-v2-${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
+          path: ./wrt/.ccache
+
+      - name: Check Caches (Download)
+        id: check-cache-dl
+        if: env.WRT_TEST != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          # 仅保存成功构建的下载缓存。
+          # 下载的源码包按「源码 + 分支」单独缓存，供三套方案复用
+          key: ${{env.WRT_DOWNLOAD_CACHE_KEY}}
+          restore-keys: |
+            wrt-dl-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
+          path: |
+            ./wrt/dl
+
+      - name: Reuse exact toolchain stamps
+        if: steps.check-cache.outputs.cache-hit == 'true'
+        working-directory: ./wrt
+        run: |
+          find staging_dir/host staging_dir/toolchain-* -type f -path '*/stamp/*' -exec touch {} +
+          mkdir -p tmp
+          echo 1 > tmp/.build
+
       - name: Download Packages
         if: env.WRT_TEST != 'true'
         run: |
           cd ./wrt/
 
+          echo "WRT_DOWNLOAD_START=$(date +%s)" >> "$GITHUB_ENV"
           make download -j$(nproc)
+          echo "WRT_DOWNLOAD_END=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Rust Cache (online-upgrade)
         # 缓存 ~/.cargo（registry 元数据与 crate 包）与 cargo target 目录：
@@ -551,6 +539,7 @@ jobs:
           esac
           # H5000M 的 MT7987A 使用 Cortex-A53，显式指定目标 CPU。
 
+          echo "WRT_RUST_START=$(date +%s)" >> "$GITHUB_ENV"
           # 交叉 C 编译器：ring 需要；同时作为 cargo 的 linker
           LINKER="$(find "$(pwd)/staging_dir" -type f -name "${ARCH}-openwrt-linux-musl-gcc" -perm -111 2>/dev/null | head -1)"
           if [ -z "$LINKER" ]; then
@@ -686,7 +675,8 @@ jobs:
 
           # 指向被缓存的 .ccache 目录，限制容量并开启压缩，避免占满 10GB 配额
           export CCACHE_DIR="$(pwd)/.ccache"
-          export CCACHE_MAXSIZE=5G
+          export CCACHE_MAXSIZE=1G
+          echo "WRT_COMPILE_START=$(date +%s)" >> "$GITHUB_ENV"
           export CCACHE_COMPRESS=true
           ccache -z 2>/dev/null || true
 
@@ -724,15 +714,14 @@ jobs:
             echo "::endgroup::"
           fi
 
-          ccache -s 2>/dev/null || true
+          echo "WRT_COMPILE_END=$(date +%s)" >> "$GITHUB_ENV"
+          ccache -s 2>/dev/null | tee "$RUNNER_TEMP/ccache.txt" || true
 
           exit "$RC"
 
-      - name: Verify H5000M SDK Boot Image
-        if: env.WRT_TEST != 'true' && env.WRT_DRIVER == 'mt_wifi7'
-        run: |
-          sudo apt-get install -y u-boot-tools
-          python3 "$GITHUB_WORKSPACE/Scripts/verify_sdk_image.py" --images "$GITHUB_WORKSPACE/wrt/bin/targets"
+      - name: Install image test tools
+        if: env.WRT_TEST != 'true'
+        run: sudo apt-get install -y u-boot-tools device-tree-compiler qemu-user busybox-static
 
       - name: Machine Information
         run: |
@@ -747,6 +736,8 @@ jobs:
           echo "======================="
 
       - name: Package Firmware
+        env:
+          WRT_LOCK: ${{ inputs.WRT_LOCK }}
         run: |
           cd ./wrt/ && mkdir ./upload/
 
@@ -843,7 +834,7 @@ jobs:
             模组方案：${{env.WRT_VARIANT}}
             模组插件版本：${{env.H5000M_MODEM_VERSION}}
             风扇插件：${{env.H5000M_FANCONTROL_VERSION}}
-            插件源码提交：${{env.H5000M_PACKAGE_SOURCES}}
+            ${{env.H5000M_PACKAGES}}
 
             无线驱动：${{env.WRT_DRIVER}}（MT7992）
 
@@ -869,29 +860,45 @@ jobs:
             插件列表：${{env.WRT_LIST}}
             ${{env.WRT_SHA256_TABLE}}
 
-      # save-always 已弃用且行为不可靠，改为独立的 restore/save 两步。
-      # save 放在作业末尾并用 always()，保留「即使前面步骤失败也保存缓存」的语义；
-      # key 复用 restore 解析出的主键，确保与恢复时的键完全一致。
-      - name: Save Caches (Toolchain & ccache)
-        if: always() && env.WRT_TEST != 'true' && steps.check-cache.outputs.cache-primary-key != '' && steps.check-cache.outputs.cache-hit != 'true'
+      - name: Save Caches (Toolchain)
+        if: success() && env.WRT_TEST != 'true' && steps.check-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          key: ${{ steps.check-cache.outputs.cache-primary-key }}
+          key: ${{ env.WRT_TOOLCHAIN_CACHE_KEY }}
           path: |
-            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/host
             ./wrt/staging_dir/tool*
 
       - name: Save Caches (ccache)
-        if: always() && env.WRT_TEST != 'true' && steps.check-cache-ccache.outputs.cache-primary-key != '' && steps.check-cache-ccache.outputs.cache-hit != 'true'
+        if: success() && env.WRT_TEST != 'true' && steps.check-cache-ccache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          key: ${{ steps.check-cache-ccache.outputs.cache-primary-key }}
+          key: ${{ env.WRT_CCACHE_CACHE_KEY }}
           path: ./wrt/.ccache
 
       - name: Save Caches (Download)
-        if: always() && env.WRT_TEST != 'true' && steps.check-cache-dl.outputs.cache-primary-key != '' && steps.check-cache-dl.outputs.cache-hit != 'true'
+        if: success() && env.WRT_TEST != 'true' && steps.check-cache-dl.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          key: ${{ steps.check-cache-dl.outputs.cache-primary-key }}
-          path: |
-            ./wrt/dl
+          key: ${{ env.WRT_DOWNLOAD_CACHE_KEY }}
+          path: ./wrt/dl
+
+      - name: Summarize cache use and durations
+        if: always() && env.WRT_TEST != 'true'
+        env:
+          TOOLCHAIN: ${{ steps.check-cache.outputs.cache-hit }}
+          OBJECTS: ${{ steps.check-cache-ccache.outputs.cache-matched-key }}
+          DOWNLOADS: ${{ steps.check-cache-dl.outputs.cache-matched-key }}
+        run: |
+          {
+            echo "### $WRT_DRIVER / $WRT_VARIANT"
+            echo "- 工具链精确命中 ${TOOLCHAIN:-否}"
+            echo "- ccache 恢复键 ${OBJECTS:-未命中}"
+            echo "- 下载包恢复键 ${DOWNLOADS:-未命中}"
+            if [ -s "$RUNNER_TEMP/ccache.txt" ]; then
+              awk '/Hits:/ {print "- ccache 命中 " $0; exit}' "$RUNNER_TEMP/ccache.txt"
+            fi
+            if [[ -n "$WRT_DOWNLOAD_END" ]]; then echo "- 下载耗时 $((WRT_DOWNLOAD_END - WRT_DOWNLOAD_START)) 秒"; fi
+            if [[ -n "$WRT_COMPILE_START" ]]; then echo "- 工具链和后端准备 $((WRT_COMPILE_START - WRT_RUST_START)) 秒"; fi
+            if [[ -n "$WRT_COMPILE_END" ]]; then echo "- 固件编译耗时 $((WRT_COMPILE_END - WRT_COMPILE_START)) 秒"; fi
+          } >> "$GITHUB_STEP_SUMMARY"

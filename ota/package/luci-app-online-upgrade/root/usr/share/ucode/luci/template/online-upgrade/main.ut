@@ -14,7 +14,7 @@ function ou_mix32(h, v) {
 	return h;
 };
 
-let ou_ver_fallback = '2.7.8-r104';
+let ou_ver_fallback = '2.7.8-r105';
 let ou_ver_raw = fs.readfile('/usr/share/online-upgrade/version');
 let ou_ver_txt = ou_ver_raw ? trim(ou_ver_raw) : '';
 if (!ou_ver_txt) ou_ver_txt = ou_ver_fallback;
