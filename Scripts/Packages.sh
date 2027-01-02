@@ -44,7 +44,7 @@ UPDATE_PACKAGE() {
 		local MATCHES
 		MATCHES=$(find "./$REPO_NAME"/*/ -maxdepth 3 -type d -iname "*$PKG_NAME*" -prune 2>/dev/null || true)
 		if [ -z "$MATCHES" ]; then
-			echo "::error title=Package extraction failed::$PKG_REPO 中未找到匹配 '$PKG_NAME' 的软件包目录"
+			echo "::error title=Package extraction failed::$REPO_NAME 中未找到匹配 '$PKG_NAME' 的软件包目录"
 			return 1
 		fi
 		while read -r DIR; do

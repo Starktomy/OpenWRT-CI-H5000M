@@ -33,6 +33,9 @@ class Images(unittest.TestCase):
                             "modem-pro" if variant != "modem-pro" else "luci-app-mt5700"):
                     with self.assertRaises(ValueError):
                         verify({**pkgs, bad: "1"})
-                for missing in ["kmod-usb-net-cdc-mbim", name, "sing-box", FAN]:
+                required = ["kmod-usb-net-cdc-mbim", name, "sing-box", FAN]
+                if variant == "qmodem-next":
+                    required.extend(("ndisc6", "rdisc6"))
+                for missing in required:
                     with self.assertRaises(ValueError):
                         verify({k: v for k, v in pkgs.items() if k != missing})

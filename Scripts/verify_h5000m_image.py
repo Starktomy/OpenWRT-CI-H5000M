@@ -31,9 +31,7 @@ def components(packages, pins, driver, variant, expected_ota):
     required = USB | {FAN, 'luci-app-online-upgrade', 'luci-app-homeproxy', 'sing-box',
                       'luci-app-h5000m-netmode', 'kernel'}
     if variant == 'qmodem-next':
-        required.update(('qmodem', 'quectel-CM-5G-M', 'ndisc6'))
-        if driver == 'mt76':
-            required.add('rdisc6')
+        required.update(('qmodem', 'quectel-CM-5G-M', 'ndisc6', 'rdisc6'))
     elif 'qmodem' in packages:
         raise ValueError('独立方案意外包含 qmodem')
     if driver == 'mt76':
@@ -42,8 +40,10 @@ def components(packages, pins, driver, variant, expected_ota):
     else:
         required.update(('kmod-mt_wifi7', 'kmod-warp', 'kmod-mediatek_hnat'))
         forbidden = 'kmod-mt7996e'
-    if required - packages.keys() or forbidden in packages:
-        raise ValueError(f'缺包 {sorted(required - packages.keys())} 或误装 {forbidden}')
+    if required - packages.keys():
+        raise ValueError(f'缺包 {sorted(required - packages.keys())}')
+    if forbidden in packages:
+        raise ValueError(f'误装 {forbidden}')
     if packages['luci-app-online-upgrade'] != expected_ota:
         raise ValueError('OTA 版本与本轮配置不一致')
     if not pins or any(not re.fullmatch('[0-9a-f]{40}', p['commit']) for p in pins.values()):
@@ -79,12 +79,10 @@ def verify(image, driver, variant, prefix):
         work = Path(tmp)
         squashfs = verify_boot(image, work, driver == 'mt_wifi7')
         root = work / 'fs'
-        extract = ['unsquashfs', '-no-xattrs', '-no-progress', '-d', str(root), str(squashfs)]
-        if os.getuid() != 0:
-            extract = ['sudo', '-n', *extract]
-        subprocess.run(extract, check=True, stdout=subprocess.DEVNULL)
-        if os.getuid() != 0:
-            subprocess.run(['sudo', '-n', 'chown', '-R', f'{os.getuid()}:{os.getgid()}', str(root)], check=True)
+        # Ordinary CI users cannot create /dev/console. The isolated runtime
+        # test provides its own temporary files and needs no real device nodes.
+        subprocess.run(['unsquashfs', '-excludes', '-no-xattrs', '-no-progress', '-d', root, squashfs, 'dev'],
+                       check=True, stdout=subprocess.DEVNULL)
         identity = json.loads((root / 'usr/share/h5000m/firmware.json').read_text())
         expected = dict(device='hiveton,h5000m', driver=driver, variant=variant, arch='aarch64',
                         version=os.environ['WRT_DATE'], source_commit=os.environ['WRT_HASH'],

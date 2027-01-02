@@ -393,16 +393,6 @@ jobs:
           fi
           cat "$VARIANT_FILE" >> .config
 
-          # QModem rdisc6 is available through the open-driver feed path. The SDK
-          # keeps ndisc6 from its own feed and must not request the absent package.
-          if [ "$WRT_VARIANT" = qmodem-next ]; then
-            if [ "$WRT_DRIVER" = mt76 ]; then
-              echo 'CONFIG_PACKAGE_qmodem_INCLUDE_rdisc6=y' >> .config
-            else
-              echo 'CONFIG_PACKAGE_qmodem_INCLUDE_rdisc6=n' >> .config
-            fi
-          fi
-
           # 启用 ccache，把编译缓存落到 ./.ccache（与上面缓存的 path 对应），
           # 重复编译、仅改配置或插件时可大幅缩短耗时
           echo "CONFIG_CCACHE=y" >> .config
@@ -729,13 +719,33 @@ jobs:
 
           exit "$RC"
 
+      # Preserve a successfully compiled toolchain even if a later image test fails.
+      - name: Save Caches (Toolchain)
+        if: success() && env.WRT_TEST != 'true' && steps.check-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ env.WRT_TOOLCHAIN_CACHE_KEY }}
+          path: |
+            ./wrt/staging_dir/host
+            ./wrt/staging_dir/tool*
+
+      - name: Save Caches (ccache)
+        if: success() && env.WRT_TEST != 'true' && steps.check-cache-ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ env.WRT_CCACHE_CACHE_KEY }}
+          path: ./wrt/.ccache
+
+      - name: Save Caches (Download)
+        if: success() && env.WRT_TEST != 'true' && steps.check-cache-dl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ env.WRT_DOWNLOAD_CACHE_KEY }}
+          path: ./wrt/dl
+
       - name: Install image test tools
         if: env.WRT_TEST != 'true'
         run: sudo apt-get install -y u-boot-tools device-tree-compiler qemu-user busybox-static
-
-      - name: Verify H5000M SDK Boot Image
-        if: env.WRT_TEST != 'true' && env.WRT_DRIVER == 'mt_wifi7'
-        run: python3 "$GITHUB_WORKSPACE/Scripts/verify_sdk_image.py" --images "$GITHUB_WORKSPACE/wrt/bin/targets"
 
       - name: Machine Information
         run: |
@@ -873,29 +883,6 @@ jobs:
             内核版本：${{env.WRT_KVER}}
             插件列表：${{env.WRT_LIST}}
             ${{env.WRT_SHA256_TABLE}}
-
-      - name: Save Caches (Toolchain)
-        if: success() && env.WRT_TEST != 'true' && steps.check-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          key: ${{ env.WRT_TOOLCHAIN_CACHE_KEY }}
-          path: |
-            ./wrt/staging_dir/host
-            ./wrt/staging_dir/tool*
-
-      - name: Save Caches (ccache)
-        if: success() && env.WRT_TEST != 'true' && steps.check-cache-ccache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          key: ${{ env.WRT_CCACHE_CACHE_KEY }}
-          path: ./wrt/.ccache
-
-      - name: Save Caches (Download)
-        if: success() && env.WRT_TEST != 'true' && steps.check-cache-dl.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          key: ${{ env.WRT_DOWNLOAD_CACHE_KEY }}
-          path: ./wrt/dl
 
       - name: Summarize cache use and durations
         if: always() && env.WRT_TEST != 'true'
