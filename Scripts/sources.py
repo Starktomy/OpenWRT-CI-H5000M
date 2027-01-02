@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import tempfile
 
 from check_defconfig import parse_config
 
@@ -16,8 +17,7 @@ MANIFEST = Path('files/usr/share/h5000m/package-sources.json')
 # Only the driver/variant selected by MTK-AUTO may request modem-specific repos.
 PACKAGES = {
     'argon': ('sbwml/luci-theme-argon', 'openwrt-25.12'),
-    'aurora': ('eamonxg/luci-theme-aurora', 'master'),
-    'aurora-config': ('eamonxg/luci-app-aurora-config', 'master'),
+    'aurora': ('eamonxg/openwrt-aurora', 'main'),
     'vantage': ('anothaDev/luci-theme-vantage', 'main'),
     'momo': ('nikkinikki-org/OpenWrt-momo', 'main'),
     'nikki': ('nikkinikki-org/OpenWrt-nikki', 'main'),
@@ -49,7 +49,9 @@ MODEMS = {
     'modem-pro': ('modem-pro-unified',),
     'mt5700': ('luci-app-mt5700',),
 }
+AURORA_PATHS = ('themes/luci-theme-aurora', 'applications/luci-app-aurora-config')
 ALIASES = {
+    'aurora': ('luci-app-aurora-config',),
     'diskmanager': ('luci-app-mini-diskmanager',),
     'netspeedtest': ('homebox', 'ookla-speedtest'),
     'mosdns': ('v2dat',),
@@ -163,6 +165,24 @@ def checkout(pin, directory):
         raise ValueError('检出的版本不符合本轮计划')
 
 
+def checkout_package(name, pin, package_dir):
+    if name == 'aurora':
+        # The upstream monorepo also ships unrelated themes and CI fixture Makefiles.
+        with tempfile.TemporaryDirectory(dir=package_dir) as work:
+            checkout(pin, Path(work))
+            for subdir in AURORA_PATHS:
+                folder = Path(work) / subdir
+                if not (folder / 'Makefile').is_file():
+                    raise ValueError(f'Aurora 缺少软件包 {subdir}')
+            for subdir in AURORA_PATHS:
+                folder = Path(work) / subdir
+                folder.rename(package_dir / folder.name)
+        return 'luci-theme-aurora'
+    directory = package_dir / pin['repo'].split('/')[1]
+    checkout(pin, directory)
+    return directory.name
+
+
 def prepare(directory, lock):
     checkout(lock['source'], directory)
     pattern = (directory / 'feeds.conf.default').read_text()
@@ -195,8 +215,6 @@ if __name__ == '__main__':
     elif command == 'package':
         pin = json.loads((Path('..') / MANIFEST).read_text()).get(sys.argv[2])
         if pin:
-            directory = Path(pin['repo'].split('/')[1])
-            checkout(pin, directory)
-            print(directory)
+            print(checkout_package(sys.argv[2], pin, Path('.')))
     else:
         raise ValueError(command)

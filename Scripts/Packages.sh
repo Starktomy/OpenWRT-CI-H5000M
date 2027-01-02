@@ -70,7 +70,6 @@ h5000m_profile "${WRT_CONFIG:?WRT_CONFIG is required}"
 
 UPDATE_PACKAGE "argon"
 UPDATE_PACKAGE "aurora"
-UPDATE_PACKAGE "aurora-config"
 UPDATE_PACKAGE "vantage"
 
 UPDATE_PACKAGE "momo"

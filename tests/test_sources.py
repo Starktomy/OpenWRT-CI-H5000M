@@ -1,6 +1,8 @@
 from pathlib import Path
 import sys
 import unittest
+import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Scripts'))
 import sources
@@ -11,7 +13,7 @@ class SourcesTests(unittest.TestCase):
         for driver in ['mt76', 'mt_wifi7']:
             for variant, required in sources.MODEMS.items():
                 chosen = set(sources.selected(driver, variant))
-                self.assertLessEqual({'vantage', 'aurora', 'aurora-config', 'diskmanager',
+                self.assertLessEqual({'vantage', 'aurora', 'diskmanager',
                                       'easytier', 'partexp', 'viking', sources.FAN}, chosen)
                 self.assertEqual(set(sum(sources.MODEMS.values(), ())) & chosen, set(required))
                 self.assertFalse(chosen & {'passwall', 'openclash', 'qbittorrent', 'nikki', 'momo'})
@@ -23,6 +25,18 @@ class SourcesTests(unittest.TestCase):
             self.assertEqual(sources.parse_config(config / 'QMODEM-NEXT.txt')[symbol], 'y')
             for file in ('mt76.txt', 'mt_wifi7.txt', 'H5000M.txt', 'GENERAL.txt'):
                 self.assertNotIn(symbol, sources.parse_config(config / file))
+
+    def test_aurora_uses_one_checkout_without_other_packages(self):
+        def fixture(pin, directory):
+            for rel in [*sources.AURORA_PATHS, 'themes/luci-theme-shadcn', '.github/fixtures/test']:
+                folder = directory / rel
+                folder.mkdir(parents=True)
+                (folder / 'Makefile').touch()
+        with tempfile.TemporaryDirectory() as wd, patch.object(sources, 'checkout', side_effect=fixture) as clone:
+            sources.checkout_package('aurora', {}, Path(wd))
+            self.assertEqual(clone.call_count, 1)
+            self.assertEqual({p.name for p in Path(wd).iterdir()},
+                             {'luci-theme-aurora', 'luci-app-aurora-config'})
 
     def test_manual_requests_and_override(self):
         entries = sources.selected('mt76', 'modem-pro',
