@@ -723,6 +723,10 @@ jobs:
         if: env.WRT_TEST != 'true'
         run: sudo apt-get install -y u-boot-tools device-tree-compiler qemu-user busybox-static
 
+      - name: Verify H5000M SDK Boot Image
+        if: env.WRT_TEST != 'true' && env.WRT_DRIVER == 'mt_wifi7'
+        run: python3 "$GITHUB_WORKSPACE/Scripts/verify_sdk_image.py" --images "$GITHUB_WORKSPACE/wrt/bin/targets"
+
       - name: Machine Information
         run: |
           cd ./wrt/

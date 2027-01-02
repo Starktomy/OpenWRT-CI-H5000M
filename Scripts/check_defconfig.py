@@ -172,7 +172,6 @@ class Checker:
         common = [
             ("CONFIG_PACKAGE_qmodem", "QModem 核心包"),
             ("CONFIG_PACKAGE_qmodem_INCLUDE_generic-qmi-wwan", "必须选择通用 QMI 驱动"),
-            ("CONFIG_PACKAGE_rdisc6", "QModem IPv6 路由发现"),
             ("CONFIG_PACKAGE_ndisc6", "QModem IPv6 邻居发现"),
             ("CONFIG_PACKAGE_qmodem_INCLUDE_SEAL", "上游默认启用 SEAL，显式固定"),
             ("CONFIG_PACKAGE_qmodem_USE_TOM_CUSTOMIZED_QUECTEL_CM", "拨号 CM 选择"),
@@ -186,6 +185,8 @@ class Checker:
             ("CONFIG_PACKAGE_quectel-CM-5G-M", "Tom 定制 Quectel CM"),
             ("CONFIG_PACKAGE_luci-app-qmodem-generic", "通用 QModem 管理界面"),
         ]
+        if self.driver == "mt76":
+            common.insert(2, ("CONFIG_PACKAGE_rdisc6", "开源驱动 QModem IPv6 路由发现"))
         for symbol, reason in common:
             self.require(symbol, reason)
 

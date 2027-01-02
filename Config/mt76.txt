@@ -1,3 +1,6 @@
 # 主线 hardware-support 门控，mt7996e 和 MT7992 固件由 H5000M 设备定义选择。
 CONFIG_PACKAGE_input-support=y
 CONFIG_PACKAGE_audio-support=y
+
+# QModem IPv6 route discovery for the open driver
+CONFIG_PACKAGE_qmodem_INCLUDE_rdisc6=y
