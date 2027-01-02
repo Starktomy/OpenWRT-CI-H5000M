@@ -22,19 +22,32 @@ config node 'testnode'
     option socks_version '5'
 UCI
 # Drop privileges before running any target programs.
-uid=${2:-65534}
-chown -R "$uid:$uid" "$fs/tmp" "$fs/dev"
+# ubusd resolves its peers against the firmware's passwd database. A host
+# runner UID (e.g. 1001) need not exist in the guest. Use its nobody account.
+user=$(awk -F: '$1 == "nobody" {print $3 ":" $4}' "$fs/etc/passwd")
+[[ "$user" =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]
+owner=$(stat -c '%u:%g' "$fs")
+cleanup() {
+    if [[ -n "${pid:-}" ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    fi
+    # TemporaryDirectory is removed by the original unprivileged CI user.
+    chown -Rh "$owner" "$fs/tmp" "$fs/dev"
+}
+trap cleanup EXIT
+chown -Rh "$user" "$fs/tmp" "$fs/dev"
 chmod 755 "$fs" "$fs/etc/config"
 chmod 644 "$fs/etc/config/homeproxy"
-guest=(chroot --userspec="$uid:$uid" "$fs" /qemu)
+guest=(chroot --userspec="$user" "$fs" /qemu)
 "${guest[@]}" /sbin/ubusd &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 for i in {1..50}; do
     [ ! -S "$fs/var/run/ubus/ubus.sock" ] || break
     sleep .1
 done
 kill -0 "$pid"
+timeout 10 "${guest[@]}" /usr/bin/ucode -e 'if (!require("ubus").connect()) die("HomeProxy test: ubus unavailable");'
 for script in generate_client update_subscriptions generate_server; do
     timeout 30 "${guest[@]}" /usr/bin/ucode -S -c -o /tmp/test.ucb "/etc/homeproxy/scripts/$script.uc"
 done

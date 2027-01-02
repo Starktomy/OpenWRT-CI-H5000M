@@ -68,7 +68,7 @@ def run_homeproxy(root):
     check_homeproxy(root / 'etc/homeproxy/scripts')
     cmd = ['unshare', '--net', 'bash', str(HERE / 'test_homeproxy_image.sh'), str(root)]
     if os.getuid():
-        cmd = ['sudo', '-n', 'env', '-i', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin', *cmd, str(os.getuid())]
+        cmd = ['sudo', '-n', 'env', '-i', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin', *cmd]
     subprocess.run(cmd, check=True, timeout=180)
 
 
