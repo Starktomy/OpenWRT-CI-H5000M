@@ -139,7 +139,7 @@ jobs:
           # 对 OpenWrt 编译没有收益，属于纯耗时项
           sudo -E apt -yqq autoclean
           sudo -E apt -yqq clean
-          sudo -E timeout --kill-after=30 600 apt -yqq install dos2unix libfuse-dev ccache
+          sudo -E timeout --kill-after=30 600 apt -yqq install dos2unix libfuse-dev ccache squashfs-tools
           # 先落盘再执行：curl 卡住时 `<(...)` 会给 bash 喂空脚本，步骤反而"成功"，
           # 延迟到后续步骤才炸；落盘后能立刻校验内容并对下载本身设超时。
           wc -c /tmp/init_build_environment.sh
@@ -293,23 +293,31 @@ jobs:
         run: |
           find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
 
+      - name: Compute Cache Keys
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/build-cache-keys.sh"
+
       - name: Check Caches (Toolchain & ccache)
         id: check-cache
         if: env.WRT_TEST != 'true'
         uses: actions/cache/restore@v6
         with:
-          # 保存改由作业末尾的 actions/cache/save 步骤完成（always()，前面步骤失败也保存）：
-          # 工具链（含最耗时的 rust/host）在头 1~2 小时就编好了，
-          # 不保存的话下次依旧从头冷编译，会陷入「超时→无缓存→再超时」的死循环
-          # 关键改动：缓存键只绑定「目标平台 + 源码 + 分支」，不再绑定 commit hash。
-          # 上游一有新提交也能通过 restore-keys 回退命中上次编译好的工具链。
-          key: wrt-tc-${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_HASH}}
-          restore-keys: |
-            wrt-tc-${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
+          # 工具链只使用内容指纹完全匹配的缓存。ccache 单独滚动，避免把
+          # 编译对象与 host/toolchain 目录锁在同一份大缓存中。
+          key: ${{env.WRT_TOOLCHAIN_CACHE_KEY}}
           path: |
-            ./wrt/.ccache
             ./wrt/staging_dir/host*
             ./wrt/staging_dir/tool*
+
+      - name: Check Caches (ccache)
+        id: check-cache-ccache
+        if: env.WRT_TEST != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{env.WRT_CCACHE_CACHE_KEY}}
+          restore-keys: |
+            ccache-v2-${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
+          path: ./wrt/.ccache
 
       - name: Check Caches (Download)
         id: check-cache-dl
@@ -318,9 +326,9 @@ jobs:
         with:
           # 保存同样由末尾的 actions/cache/save 步骤完成，编译失败也保留已下载的源码包
           # 下载的源码包按「源码 + 分支」单独缓存，供三套方案复用
-          key: wrt-dl-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_HASH}}
+          key: ${{env.WRT_DOWNLOAD_CACHE_KEY}}
           restore-keys: |
-            wrt-dl-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
+            wrt-dl-v2-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-
           path: |
             ./wrt/dl
 
@@ -339,9 +347,8 @@ jobs:
             echo "caches missed!"
           fi
 
-          # 不再在 cache miss 时删除历史缓存：
-          # 上面的 restore-keys 正是依赖历史缓存做前缀回退，删掉等于每次都冷启动。
-          # 配额交给 GitHub LRU 自动回收，必要时用 Cache-Clean 手动清理。
+          # 不再在 cache miss 时删除历史缓存。工具链要求内容完全匹配，
+          # ccache 和下载包允许按分支回退，配额由选择性 Cache-Clean 处理。
 
       - name: Update Feeds
         run: |
@@ -812,6 +819,10 @@ jobs:
               echo "WRT_SHA256_EOF"
             } >> "$GITHUB_ENV"
 
+            python3 "$GITHUB_WORKSPACE/Scripts/verify_h5000m_image.py" \
+              --image "./upload/$WRT_PREFIX-sysupgrade.bin" \
+              --driver "$WRT_DRIVER" --variant "$WRT_VARIANT" --prefix "$WRT_PREFIX"
+
             make clean -j$(nproc)
           fi
 
@@ -832,6 +843,7 @@ jobs:
             模组方案：${{env.WRT_VARIANT}}
             模组插件版本：${{env.H5000M_MODEM_VERSION}}
             风扇插件：${{env.H5000M_FANCONTROL_VERSION}}
+            插件源码提交：${{env.H5000M_PACKAGE_SOURCES}}
 
             无线驱动：${{env.WRT_DRIVER}}（MT7992）
 
@@ -866,9 +878,15 @@ jobs:
         with:
           key: ${{ steps.check-cache.outputs.cache-primary-key }}
           path: |
-            ./wrt/.ccache
             ./wrt/staging_dir/host*
             ./wrt/staging_dir/tool*
+
+      - name: Save Caches (ccache)
+        if: always() && env.WRT_TEST != 'true' && steps.check-cache-ccache.outputs.cache-primary-key != '' && steps.check-cache-ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.check-cache-ccache.outputs.cache-primary-key }}
+          path: ./wrt/.ccache
 
       - name: Save Caches (Download)
         if: always() && env.WRT_TEST != 'true' && steps.check-cache-dl.outputs.cache-primary-key != '' && steps.check-cache-dl.outputs.cache-hit != 'true'

@@ -5,7 +5,7 @@ import os
 
 DRIVERS = ("mt76", "mt_wifi7")
 VARIANTS = ("qmodem-next", "modem-pro", "mt5700")
-SCHEDULES = {"0 5 1-31/2 * *": "mt_wifi7", "0 5 2-30/2 * *": "mt76"}
+SCHEDULES = {"17 5 1-31/2 * *": "mt_wifi7", "17 5 2-30/2 * *": "mt76"}
 
 
 def plan(schedule, driver, variant):

@@ -14,8 +14,8 @@ class BuildPlanTests(unittest.TestCase):
         for schedule, driver in SCHEDULES.items():
             self.assertIn(f"cron: '{schedule}'", workflow)
             self.assertEqual(plan(schedule, "", ""), {"driver": [driver], "variant": list(VARIANTS)})
-        self.assertEqual(plan("0 5 1-31/2 * *", "", "")["driver"], ["mt_wifi7"])
-        self.assertEqual(plan("0 5 2-30/2 * *", "", "")["driver"], ["mt76"])
+        self.assertEqual(plan("17 5 1-31/2 * *", "", "")["driver"], ["mt_wifi7"])
+        self.assertEqual(plan("17 5 2-30/2 * *", "", "")["driver"], ["mt76"])
 
     def test_manual(self):
         self.assertEqual(plan("", "all", "all"), {"driver": list(DRIVERS), "variant": list(VARIANTS)})

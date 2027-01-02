@@ -10,7 +10,10 @@
 		if (!Object.hasOwn(variants, variant) || !Object.hasOwn(drivers, driver)) return [];
 		return entries.filter(function (e) { return e.driver === driver && e.variant === variant && e.channel === channel; });
 	}
-	var api = { canKeep: canKeep, matching: matching };
+	function newestDevelopment(entries, current) {
+		return entries.find(function (entry) { return entry.channel === 'development' && canKeep(current, entry); }) || null;
+	}
+	var api = { canKeep: canKeep, matching: matching, newestDevelopment: newestDevelopment };
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	root.H5000MOTA = api;
 	api.init = function (rpc, afterSelection) {
@@ -66,13 +69,20 @@
 				entries = catalog.entries.filter(function (e) { return Object.hasOwn(variants, e.variant) && Object.hasOwn(drivers, e.driver); });
 				if (policy.current && !Object.hasOwn(variants, policy.current.variant)) policy.current = null;
 				var saved = entries.find(applied);
-				var first = saved || policy.current || { driver: 'mt76', variant: 'qmodem-next' };
+				// 记住上次目标用于稳定版和历史版本回退。若上次目标已经安装，
+				// 且同组目录已有更新的日常版，优先提示最新版本，避免 OTA 页面
+				// 长期停留在旧 Release 而显示“没有更新”。不自动刷写。
+				var newest = newestDevelopment(entries, policy.current);
+				var staleSaved = saved && saved.channel === 'development' && newest && saved.id !== newest.id && policy.current;
+				var preferred = staleSaved ? newest : saved;
+				var first = preferred || policy.current || { driver: 'mt76', variant: 'qmodem-next' };
 				$('ota-driver').value = first.driver; $('ota-variant').value = first.variant;
-				$('ota-channel').value = saved ? saved.channel : 'development';
-				loading = false; versions(saved && saved.id);
-				pending = !saved;
-				$('ota-keep').checked = !!(saved && canKeep(policy.current, saved) && policy.keep_config);
+				$('ota-channel').value = preferred ? preferred.channel : 'development';
+				loading = false; versions(preferred && preferred.id);
+				pending = !preferred || !!staleSaved;
+				$('ota-keep').checked = !!(!staleSaved && saved && canKeep(policy.current, saved) && policy.keep_config);
 				preview();
+				if (staleSaved) note('当前目标已安装，已切换到同组最新日常版本，请确认升级和配置策略。');
 			}).catch(function (e) { pending = true; note('读取目录失败：' + e.message + '。请稍后刷新。'); })
 			.finally(function () { loading = false; $('ota-refresh').disabled = false; });
 		}

@@ -4,9 +4,12 @@
 name: Cache-Clean
 
 on:
-  # 不再每周定时全量清空：那会让本周第一次编译必然冷启动（多花 20~40 分钟）。
-  # GitHub 会按 LRU 自动回收超配额缓存，需要彻底清理时手动触发本工作流即可。
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只预览，不删除缓存'
+        type: boolean
+        default: true
 
 permissions: write-all
 
@@ -21,5 +24,10 @@ jobs:
       - name: Checkout Projects
         uses: actions/checkout@v7
 
-      - name: Cache Clean
-        run: gh cache delete --all
+      - name: Cache Retention
+        env:
+          DRY_RUN: ${{ inputs.dry_run || true }}
+        run: |
+          args=(--repo "$GITHUB_REPOSITORY" --keep 2)
+          if [ "$DRY_RUN" != true ]; then args+=(--apply); fi
+          python3 .github/scripts/cache-retention.py "${args[@]}"

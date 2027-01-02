@@ -8,10 +8,10 @@
 
 | 驱动 | 唯一底层源码 | 内核 | 北京时间自动构建 |
 | --- | --- | --- | --- |
-| `mt76` 开源 | [ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master) | 6.18.x | 双数日 05:00 |
-| `mt_wifi7` 厂商 SDK | [chasey-dev 25.12-dev-wifi7](https://github.com/chasey-dev/immortalwrt-mt798x-rebase/tree/25.12-dev-wifi7) | 6.12.x | 单数日 05:00 |
+| `mt76` 开源 | [ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master) | 6.18.x | 双数日 05:17 |
+| `mt_wifi7` 厂商 SDK | [chasey-dev 25.12-dev-wifi7](https://github.com/chasey-dev/immortalwrt-mt798x-rebase/tree/25.12-dev-wifi7) | 6.12.x | 单数日 05:17 |
 
-日期按上海时区每月的日历计算，31 日和次月 1 日均构建 SDK。GitHub 排队可能导致实际开工时间延后。上游内核主次版本变化时构建会暂停，需先复核设备适配。
+日期按上海时区每月的日历计算，31 日和次月 1 日均构建 SDK。时间错开整点调度高峰，GitHub 排队仍可能导致实际开工时间延后。上游内核主次版本变化时构建会暂停，需先复核设备适配。
 
 | 方案 | 模组管理 | 风扇 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ H5000M-mt76-qmodem-next-20261216-050000-sysupgrade.bin
 H5000M-mt_wifi7-modem-pro-20261217-050000-sysupgrade.bin
 ```
 
-开发版按驱动和方案分别保留最近 3 个完整发布，共六组、最多 18 个新格式日常版本。固件历史从 2026 年 12 月 31 日修复 HomeProxy 后的首批六份镜像开始。新日常版标为 Pre-release。实机验收后可运行 [Promote Stable Firmware](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/Promote-Stable.yml) 生成长期保留的独立稳定副本。
+开发版按驱动和方案分别保留最近 3 个完整发布，共六组、最多 18 个新格式日常版本。固件历史从 2026 年 12 月 31 日修复 HomeProxy 后的首批六份镜像开始。新日常版标为 Pre-release。实机验收后可运行 [Promote Stable Firmware](https://github.com/Starktomy/OpenWRT-CI-H5000M/actions/workflows/Promote-Stable.yml) 生成长期保留的独立稳定副本。发布说明会记录实际拉取的插件源码提交。
 
 构建结束、稳定版发布和清理旧版后自动刷新 [OTA 目录](https://raw.githubusercontent.com/Starktomy/OpenWRT-CI-H5000M/ota-data/catalog.json)。设备读取 `ota-data` 分支，下载页同步发布相同的目录。请按驱动和方案选版本，GitHub Latest 无法代表六组固件。
 
@@ -49,11 +49,14 @@ H5000M-mt_wifi7-modem-pro-20261217-050000-sysupgrade.bin
 
 `DRIVER` 和 `CONFIG` 都选 `all` 时构建六份固件。相同驱动和方案的构建串行执行。构建矩阵结束，目录和网页发布成功后才轮换本次构建涉及的分组。若线上目录仍引用旧版本，将中止删除。独立的 Auto-Clean 每天 03:00 处理超额版本和旧运行记录。手动清理可选预览。
 
+Actions 的 `Cache-Clean` 默认只预览缓存保留计划。它按工具链、ccache、下载包和 Rust 组件分别保留最近两份，不再全量清空导致下一轮冷启动。确认计划后再将 `dry_run` 设为 false。
+
 ## 维护和验证
 
 - [设备](Config/H5000M.txt)、[公共软件包](Config/GENERAL.txt) 和[出厂参数](Config/OWRT-DEFAULT.txt)共用。无线参数、地址和时区可在出厂参数文件修改。
 - [开源配置](Config/mt76.txt) 由主线板型定义选择 mt7996e 和 MT7992 固件。[SDK 配置](Config/mt_wifi7.txt) 选择 mt_wifi7、mt_hwifi、WARP 和 HNAT。SDK 使用独立的无线 ucode 配置、串口和 BE5040 EEPROM 回退逻辑。有效的本机校准优先，不修改 factory 分区。
 - [驱动和方案映射](Scripts/H5000M-Profiles.sh)确定源码、内核、风扇和配置片段。构建前校验 defconfig、包互斥及无线设置。SDK 发布前还检查 FIT、eMMC 参数、EEPROM、启动顺序和 Samba4 排除。
+- 第三方插件只在配置片段或 `PACKAGE` 输入实际请求时克隆，实际提交记录在固件 `/usr/share/h5000m/package-sources.json` 和 Release 说明中。
 - 设备运行时身份在 `/usr/share/h5000m/firmware.json`。构建通过后仍需实机确认冷启动、双频无线、USB 上网、有线和无线吞吐、模组温度与风扇行为。
 
 使用已登录的 GitHub CLI 下载 SDK 测试所需的五个上游文件后运行本地回归。

@@ -594,6 +594,35 @@ fn asset_name(a: &Value) -> String {
         .to_string()
 }
 
+fn h5000m_version_auxiliary(
+    repo: &str,
+    tag: &str,
+    asset: &str,
+    name_hit: Option<&crate::version::VersionHit>,
+    tag_hit: Option<&crate::version::VersionHit>,
+) -> (Option<crate::version::Version>, String, Option<bool>) {
+    let h5000m_version = crate::h5000m::release_version(repo, tag, asset);
+    // H5000M 标签包含完整的 YYYY.MM.DD-HH.MM.SS。通用版本解析器只会
+    // 抓到标签末尾的 HH.MM.SS，不能把它用于辅助提示，否则每个合法
+    // H5000M Release 都会显示“标签与目标不一致”。
+    let tag_version = h5000m_version
+        .as_ref()
+        .map(|version| version.as_display())
+        .or_else(|| tag_hit.map(|hit| hit.version.as_display()))
+        .unwrap_or_default();
+    let version_agreement = if h5000m_version.is_some() {
+        // release_version 已同时校验仓库、标签、驱动、方案和资产文件名，
+        // 这是 H5000M 的强一致性证据，不再让通用模糊解析器参与判定。
+        Some(true)
+    } else {
+        match (name_hit, tag_hit) {
+            (Some(a), Some(b)) => Some(crate::version::versions_agree(&a.version, &b.version)),
+            _ => None,
+        }
+    };
+    (h5000m_version, tag_version, version_agreement)
+}
+
 /// 资产体积（字节）。GitHub API 返回数值，部分代理/缓存会返回字符串；
 /// 无法解析或字段缺失时返回 None，调用方不得静默当作 0 字节丢弃。
 fn asset_size_opt(a: &Value) -> Option<u64> {
@@ -1178,7 +1207,13 @@ pub async fn check(client: &reqwest::Client) -> Value {
     let name_hit = crate::version::pick_best(&file_name);
     let tag_hit = crate::version::pick_best(&resolved_tag);
     // H5000M 文件名只有日期；已知发布标签包含完整构建时间，应以标签为准。
-    let h5000m_version = crate::h5000m::release_version(&cfg.repo, &resolved_tag, &file_name);
+    let (h5000m_version, tag_version, version_agreement) = h5000m_version_auxiliary(
+        &cfg.repo,
+        &resolved_tag,
+        &file_name,
+        name_hit.as_ref(),
+        tag_hit.as_ref(),
+    );
     let (fw_version, version_source) = if let Some(version) = &h5000m_version {
         (version.as_display(), "tag")
     } else { match name_hit.as_ref() {
@@ -1188,16 +1223,6 @@ pub async fn check(client: &reqwest::Client) -> Value {
             None => (String::new(), "none"),
         },
     }};
-    // 辅助特征：Release 标签与资产名解析出的版本是否描述同一个版本。
-    // 不一致时仍以资产名为准，但把分歧显式写进结果与日志，供人工核对。
-    let tag_version = tag_hit
-        .as_ref()
-        .map(|h| h.version.as_display())
-        .unwrap_or_default();
-    let version_agreement = match (name_hit.as_ref(), tag_hit.as_ref()) {
-        (Some(a), Some(b)) => Some(crate::version::versions_agree(&a.version, &b.version)),
-        _ => None,
-    };
     let target_evidence = name_hit
         .as_ref()
         .map(|h| h.evidence.join("；"))
@@ -2161,5 +2186,23 @@ mod tests {
         assert_eq!(url_path_encode("MT5700-26.11.16"), "MT5700-26.11.16");
         // unreserved 字符保持不变
         assert_eq!(url_path_encode("aZ09-._~"), "aZ09-._~");
+    }
+
+    #[test]
+    fn h5000m_auxiliary_version_uses_full_release_timestamp() {
+        let tag = "H5000M-qmodem-next-immortalwrt-master-27.01.02-09.58.11";
+        let asset = "H5000M-mt76-qmodem-next-20270102-095811-sysupgrade.bin";
+        let name = crate::version::pick_best(asset);
+        let generic_tag = crate::version::pick_best(tag);
+        let (version, displayed, agreement) = h5000m_version_auxiliary(
+            "Starktomy/OpenWRT-CI-H5000M",
+            tag,
+            asset,
+            name.as_ref(),
+            generic_tag.as_ref(),
+        );
+        assert_eq!(version.unwrap().as_display(), "27.01.02-09.58.11");
+        assert_eq!(displayed, "27.01.02-09.58.11");
+        assert_eq!(agreement, Some(true));
     }
 }

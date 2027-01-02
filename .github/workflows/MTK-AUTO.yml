@@ -2,9 +2,9 @@
 name: H5000M-BUILD
 on:
   schedule:
-    - cron: '0 5 1-31/2 * *'
+    - cron: '17 5 1-31/2 * *'
       timezone: Asia/Shanghai
-    - cron: '0 5 2-30/2 * *'
+    - cron: '17 5 2-30/2 * *'
       timezone: Asia/Shanghai
   workflow_dispatch:
     inputs:

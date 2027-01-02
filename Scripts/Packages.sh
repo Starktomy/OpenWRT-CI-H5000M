@@ -8,14 +8,86 @@
 # 于是"QModem 未进固件"的构建仍显示成功。
 set -e -o pipefail
 
-#安装和更新软件包
+# 只为最终配置需要的软件包拉取第三方仓库。
+# Packages.sh 在最终 .config 合并前运行，因此同时读取仓库配置片段和手动
+# WRT_PACKAGE 输入。这样未启用的插件不会因为上游仓库暂时不可用而阻断整套构建。
+PACKAGE_CONFIG_DIR="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}" )/.." && pwd)}/Config"
+PACKAGE_MANIFEST="./files/usr/share/h5000m/package-sources.json"
+
+package_requested() {
+	local candidate config
+	local -a candidates=("$@")
+	for candidate in "${candidates[@]}"; do
+		[ -n "$candidate" ] || continue
+		if printf '%s\n' "${WRT_PACKAGE:-}" | grep -Eq "(^|[[:space:]])(CONFIG_PACKAGE_)?${candidate}(=y)?([[:space:]]|$)"; then
+			return 0
+		fi
+	for config in \
+		"$PACKAGE_CONFIG_DIR/GENERAL.txt" \
+		"$PACKAGE_CONFIG_DIR/H5000M.txt" \
+		"$PACKAGE_CONFIG_DIR/${WRT_DRIVER:-}.txt" \
+		"$PACKAGE_CONFIG_DIR/${WRT_VARIANT_CONFIG:-}"; do
+			[ -f "$config" ] || continue
+			grep -Eq "^CONFIG_PACKAGE_${candidate}=y([[:space:]]|$)" "$config" && return 0
+		done
+	done
+	return 1
+}
+
+record_package_source() {
+	local name=$1 repo=$2 branch=$3 commit=$4
+	[ -n "$commit" ] || return 0
+	mkdir -p "$(dirname "$PACKAGE_MANIFEST")"
+python3 - "$PACKAGE_MANIFEST" "$name" "$repo" "$branch" "$commit" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path, name, repo, branch, commit = sys.argv[1:]
+target = Path(path)
+data = json.loads(target.read_text()) if target.exists() else {}
+data[name] = {"repo": repo, "branch": branch, "commit": commit}
+target.write_text(json.dumps(dict(sorted(data.items())), ensure_ascii=False, indent=2) + "\n")
+PY
+}
+
+# 安装和更新软件包
 UPDATE_PACKAGE() {
 	local PKG_NAME=$1
 	local PKG_REPO=$2
 	local PKG_BRANCH=$3
 	local PKG_SPECIAL=$4
-	local PKG_LIST=("$PKG_NAME" $5)  # 第5个参数为自定义名称列表
+	local -a PKG_LIST=("$PKG_NAME")
+	local -a EXTRA_NAMES=()
+	read -r -a EXTRA_NAMES <<< "${5:-}"
+	PKG_LIST+=("${EXTRA_NAMES[@]}")
+	case "$PKG_NAME" in
+		argon) PKG_LIST+=(luci-theme-argon) ;;
+		aurora) PKG_LIST+=(luci-theme-aurora) ;;
+		aurora-config) PKG_LIST+=(luci-app-aurora-config) ;;
+		vantage) PKG_LIST+=(luci-theme-vantage) ;;
+		momo) PKG_LIST+=(luci-app-momo) ;;
+		nikki) PKG_LIST+=(luci-app-nikki) ;;
+		openclash) PKG_LIST+=(luci-app-openclash) ;;
+		passwall) PKG_LIST+=(luci-app-passwall) ;;
+		passwall2) PKG_LIST+=(luci-app-passwall2) ;;
+		ddns-go) PKG_LIST+=(luci-app-ddns-go) ;;
+		diskman) PKG_LIST+=(luci-app-diskman) ;;
+		diskmanager) PKG_LIST+=(luci-app-mini-diskmanager) ;;
+		mosdns) PKG_LIST+=(luci-app-mosdns) ;;
+		netspeedtest) PKG_LIST+=(luci-app-netspeedtest) ;;
+		netwizard) PKG_LIST+=(luci-app-netwizard) ;;
+		openlist2) PKG_LIST+=(luci-app-openlist2) ;;
+		partexp) PKG_LIST+=(luci-app-partexp) ;;
+		qbittorrent) PKG_LIST+=(luci-app-qbittorrent) ;;
+		modem-pro-unified) PKG_LIST+=(modem-pro) ;;
+		easytier) PKG_LIST+=(luci-app-easytier) ;;
+	esac
 	local REPO_NAME=${PKG_REPO#*/}
+	if ! package_requested "${PKG_LIST[@]}"; then
+		echo "Skip $PKG_NAME: no selected CONFIG_PACKAGE or WRT_PACKAGE entry"
+		return 0
+	fi
 
 	echo " "
 
@@ -41,6 +113,9 @@ UPDATE_PACKAGE() {
 		echo "::error title=Package clone failed::无法克隆 $PKG_REPO（分支 $PKG_BRANCH），构建中止"
 		return 1
 	fi
+	local PKG_COMMIT
+	PKG_COMMIT="$(git -C "./$REPO_NAME" rev-parse HEAD)"
+	record_package_source "$PKG_NAME" "$PKG_REPO" "$PKG_BRANCH" "$PKG_COMMIT"
 
 	# 处理克隆的仓库
 	if [[ "$PKG_SPECIAL" == "pkg" ]]; then
@@ -337,6 +412,18 @@ case "$WRT_VARIANT" in
 esac
 bash "$(dirname "$PROFILE_SCRIPT")/Prepare-Device-Packages.sh" "$WRT_CONFIG" "$(pwd)/.."
 UPDATE_PACKAGE "luci-app-h5000m-netmode" "LianXia233/luci-app-h5000m-netmode" "main"
+
+# 将实际拉取的仓库提交写入 Release 元数据和固件，便于定位自动更新带来的差异。
+if [ -f "$PACKAGE_MANIFEST" ] && [ -n "${GITHUB_ENV:-}" ]; then
+	H5000M_PACKAGE_SOURCES="$(python3 - "$PACKAGE_MANIFEST" <<'PY'
+import json
+import sys
+from pathlib import Path
+print(json.dumps(json.loads(Path(sys.argv[1]).read_text()), ensure_ascii=False, separators=(",", ":")))
+PY
+)"
+	printf 'H5000M_PACKAGE_SOURCES=%s\n' "$H5000M_PACKAGE_SOURCES" >> "$GITHUB_ENV"
+fi
 
 # ===== luci-app-h5000m-netmode 的 src/ 目录清理（2026-09-29 MTK-AUTO #100 全矩阵失败根因）=====
 # 该插件后端已重写为 Rust crate，仓库里保留 src/（Rust 源码），并把预编译的静态 ELF
